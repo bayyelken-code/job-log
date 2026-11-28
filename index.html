@@ -733,7 +733,7 @@ select { background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w
         <button class="btn ghost" type="button" id="bk-csv">Spreadsheet only (CSV, no screenshots)</button>
       </div>
       <p class="hint" id="bk-msg" style="margin-top:10px"></p>
-      <p class="hint" style="margin-top:6px">App version F8. Updates keep your jobs and rates.</p>
+      <p class="hint" style="margin-top:6px">App version F9. Updates keep your jobs and rates.</p>
       <hr style="border:0;border-top:1px dashed var(--line);margin:18px 0">
       <p class="hint" style="margin-bottom:10px">Restore: pick a backup file you downloaded earlier (ZIP or CSV). Jobs already in the app are skipped, so nothing doubles up. A ZIP also brings back the proof screenshots.</p>
       <input type="file" id="bk-file" accept=".zip,.csv,application/zip,text/csv" hidden>
@@ -2857,11 +2857,29 @@ select { background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w
   $("#delDlg").addEventListener("click", function (e) { if (e.target === this) closeDelete(); });
   document.addEventListener("keydown", function (e) { if (e.key === "Escape" && !$("#delDlg").hidden) closeDelete(); });
 
+  // ---------- self-update (web address only; a Claude artifact updates itself) ----------
+  // A Home Screen app can stay open for days, so each time it comes to the front it looks for a newer version.
+  var APP_VERSION = 9, updChecking = false;
+  function checkUpdate() {
+    if (window.claude || location.protocol !== "https:" || updChecking || document.visibilityState !== "visible") return;
+    updChecking = true;
+    fetch(location.pathname + "?check=" + Date.now(), { cache: "no-store" }).then(function (r) { return r.ok ? r.text() : ""; }).then(function (t) {
+      var m = t.match(/var APP_VERSION = (\d+)/), n = m ? Number(m[1]) : 0;
+      if (n <= APP_VERSION || t.indexOf("</html>") < 0) return;
+      // never throw away something being typed
+      if (state.view === "new" || state.editing || uploading || document.querySelector("#rideSheet:not([hidden]), #delDlg:not([hidden]), #okDlg:not([hidden])")) return;
+      try { if (sessionStorage.getItem("cjl.updated") === String(n)) return; sessionStorage.setItem("cjl.updated", String(n)); } catch (e) { return; }
+      location.replace(location.pathname + "?u=" + n);
+    }).catch(function () {}).then(function () { updChecking = false; });
+  }
+  document.addEventListener("visibilitychange", checkUpdate);
+
   // ---------- capabilities ----------
   function boot() {
     try { if (navigator.storage && navigator.storage.persist) navigator.storage.persist(); } catch (e) {}
     resetForm(); refreshLists(); updateBackupViews(); showView("jobs");
     dl = LOCAL_DL; assetsNs = LOCAL_ASSETS; setSync("local"); $("#scanBox").hidden = true; renderBackup(); LOCAL_ASSETS.load().then(function () { refreshLists(); });
+    checkUpdate();
     var c = window.claude;
     if (c && c.use) {
       initScan(c);
