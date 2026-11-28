@@ -895,6 +895,7 @@ select { background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w
         c.onerror = function () { res(); };
       }); }).catch(function () {});
     },
+    get: function (id) { return LOCAL_ASSETS.open().then(function (d) { return new Promise(function (res, rej) { var q = d.transaction("f", "readonly").objectStore("f").get(id); q.onsuccess = function () { if (q.result) res(q.result); else rej(new Error("missing")); }; q.onerror = function () { rej(q.error); }; }); }); },
     upload: function (f) {
       var id = (crypto.randomUUID ? crypto.randomUUID() : String(Date.now()) + Math.random().toString(16).slice(2)).replace(/-/g, ""), blob = f instanceof Blob ? f : new Blob([f]);
       return LOCAL_ASSETS.open().then(function (d) { return new Promise(function (res, rej) {
@@ -2128,7 +2129,7 @@ select { background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w
     items.forEach(function (it, i) {
       chain = chain.then(function () {
         msg.textContent = "Collecting screenshot " + (i + 1) + " of " + items.length + "…";
-        return fetch(blobUrl(it.p.id)).then(function (r) { if (!r.ok) throw new Error("missing"); return r.arrayBuffer(); }).then(function (b) {
+        return LOCAL_ASSETS.get(it.p.id).then(function (v) { return v.arrayBuffer(); }).then(function (b) {
           got.push({ it: it, data: new Uint8Array(b) });
         }, function () { missing++; });
       });
