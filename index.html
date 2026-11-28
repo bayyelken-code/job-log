@@ -460,7 +460,7 @@ select { background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w
       <p class="err" id="formErr" role="alert"></p>
       <div class="actions">
         <button class="btn primary" type="submit" id="saveBtn">Save job</button>
-        <button class="btn ghost" type="button" id="cancelBtn" hidden>Cancel</button>
+        <button class="btn ghost" type="button" id="cancelBtn">Cancel</button>
         <button class="btn danger" type="button" id="delBtn" hidden>Delete job</button>
       </div>
     </form>
@@ -733,7 +733,7 @@ select { background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w
         <button class="btn ghost" type="button" id="bk-csv">Spreadsheet only (CSV, no screenshots)</button>
       </div>
       <p class="hint" id="bk-msg" style="margin-top:10px"></p>
-      <p class="hint" style="margin-top:6px">App version F4. Updates keep your jobs and rates.</p>
+      <p class="hint" style="margin-top:6px">App version F8. Updates keep your jobs and rates.</p>
       <hr style="border:0;border-top:1px dashed var(--line);margin:18px 0">
       <p class="hint" style="margin-bottom:10px">Restore: pick a backup file you downloaded earlier (ZIP or CSV). Jobs already in the app are skipped, so nothing doubles up. A ZIP also brings back the proof screenshots.</p>
       <input type="file" id="bk-file" accept=".zip,.csv,application/zip,text/csv" hidden>
@@ -1177,7 +1177,19 @@ select { background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w
     a.hidden = !u; if (u) a.href = u; else a.removeAttribute("href");
   }
   $("#f-flight").addEventListener("input", updateFlight);
+  var formGen = 0;
+  // A job number ending in * and digits (e.g. 14943650*1) is an EmpireCls job.
+  function empireByNumber() {
+    if (!/\*\s*\d+$/.test($("#f-job").value.trim())) return false;
+    $("#f-disp").value = "EmpireCls"; return true;
+  }
+  function stopReading() {
+    formGen++;
+    if (scanCtl) { scanCtl.abort(); scanCtl = null; $("#scanPick").disabled = false; }
+    if (readCtl) { readCtl.abort(); readCtl = null; }
+  }
   function resetForm() {
+    stopReading();
     state.editing = null; state.milesEst = "";
     $("#jobForm").reset(); setVehicle("");
     document.querySelectorAll("#jobForm .filled").forEach(function (n) { n.classList.remove("filled"); });
@@ -1189,7 +1201,6 @@ select { background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w
     $("#stops").innerHTML = ""; $("#assigned").innerHTML = "";
     $("#formTitle").textContent = "New job";
     $("#saveBtn").textContent = "Save job";
-    $("#cancelBtn").hidden = true;
     $("#delBtn").hidden = true;
     $("#delBtn").textContent = "Delete job";
     $("#formErr").textContent = "";
@@ -1220,16 +1231,18 @@ select { background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w
     state.proofs = (j.proofs || []).slice(); renderProofs();
     $("#formTitle").textContent = "Edit job" + (j.jobNum ? " " + j.jobNum : "");
     $("#saveBtn").textContent = "Save changes";
-    $("#cancelBtn").hidden = false; $("#delBtn").hidden = false;
+    $("#delBtn").hidden = false;
     applyType(); applyPay();
     $("#milesEstNote").hidden = type_isHourly(j) || !milesIsEst();
     showView("new");
   }
-  $("#cancelBtn").addEventListener("click", function () { resetForm(); showView("jobs"); });
+  $("#cancelBtn").addEventListener("click", function () { resetForm(); showView("jobs"); window.scrollTo(0, 0); });
+  ["input", "change"].forEach(function (t) { $("#f-job").addEventListener(t, function () { empireByNumber(); }); });
 
   $("#jobForm").addEventListener("submit", function (ev) {
     ev.preventDefault();
     var type = jtype();
+    empireByNumber();
     if (!$("#f-date").value) { $("#formErr").textContent = "Pick the job date."; return; }
     if (!$("#f-start").value) { $("#formErr").textContent = "Enter the start time."; return; }
     var priceRaw = $("#f-price").value.trim(), milesRaw = $("#f-miles").value.trim();
@@ -2487,6 +2500,7 @@ select { background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w
     if (!list.length) { msg.textContent = "Pick a picture or screenshot."; return; }
     if (uploading) { msg.textContent = "Still uploading the last one…"; return; }
     uploading = true; $("#proofPick").disabled = true;
+    var gen = formGen;
     var n = 0, chain = Promise.resolve();
     list.forEach(function (f) {
       chain = chain.then(function () {
@@ -2494,6 +2508,7 @@ select { background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w
         return f.arrayBuffer().then(function (buf) {
           return sha256Hex(buf).then(function (hash) {
             return assetsNs.upload(f).then(function (r) {
+              if (gen !== formGen) return;
               state.proofs.push({ id: r.id, name: f.name || "screenshot", type: r.contentType, size: r.sizeBytes, addedOn: new Date().toISOString(), sha256: hash });
               n++; renderProofs();
             });
@@ -2502,6 +2517,7 @@ select { background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w
       });
     });
     chain.then(function () {
+      if (gen !== formGen) { msg.textContent = ""; return; }
       var cur = state.editing && state.jobs[state.editing];
       if (cur) persist(Object.assign({}, cur, { proofs: state.proofs.slice(), updated: Date.now() }));
       msg.textContent = n + (n === 1 ? " screenshot" : " screenshots") + " saved on this phone" + (cur ? " and attached to this job." : ". Tap Save job to attach " + (n === 1 ? "it" : "them") + " to this job.");
@@ -2516,17 +2532,18 @@ select { background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w
   // Reads the text of a proof screenshot into empty boxes only; the proof itself is what counts as evidence.
   function readProof(file) {
     if (!smp || readCtl) return;
-    readCtl = new AbortController();
-    smp.json(proofPrompt(), { images: file, signal: readCtl.signal }).then(function (d) {
+    var ctl = readCtl = new AbortController();
+    smp.json(proofPrompt(), { images: file, signal: ctl.signal }).then(function (d) {
+      if (readCtl !== ctl) return;
       d = d && typeof d === "object" && !Array.isArray(d) ? d : {};
       var n = 0;
       function fillIf(sel, v) { var f = $(sel); if (v != null && String(v).trim() && !f.value.trim()) { f.value = String(v).trim(); f.classList.add("filled"); n++; } }
       if (/^\d{1,2}:\d{2}$/.test(d.cancelledTime || "")) fillIf("#f-cxltime", d.cancelledTime.padStart(5, "0"));
-      fillIf("#f-cxlby", d.cancelledBy); fillIf("#f-cxlnote", d.summary); fillIf("#f-job", d.jobNum);
+      fillIf("#f-cxlby", d.cancelledBy); fillIf("#f-cxlnote", d.summary); fillIf("#f-job", d.jobNum); empireByNumber();
       var s = jstatus(), clash = (d.billable === true && s === "cxl_free") || (d.billable === false && s === "cxl_bill");
       $("#proofMsg").textContent += (n ? " Read the text and filled " + n + (n === 1 ? " box" : " boxes") + " (outlined in gold). Check them." : "") +
         (clash ? " The message says " + (d.billable ? "billable" : "no charge") + ", but the outcome above says the opposite. Check it." : "");
-    }, function () {}).then(function () { readCtl = null; });
+    }, function () {}).then(function () { if (readCtl === ctl) readCtl = null; });
   }
   $("#proofPick").addEventListener("click", function () { $("#proofFile").click(); });
   $("#proofFile").addEventListener("change", function (e) { var fs = Array.prototype.slice.call(e.target.files); e.target.value = ""; if (fs.length) addProofs(fs); });
@@ -2556,6 +2573,7 @@ select { background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w
     if (hourly && /^\d{1,2}:\d{2}$/.test(d.end || "")) { ok.end = scanSet("#f-end", d.end.padStart(5, "0")); }
     ok.jobNum = scanSet("#f-job", d.jobNum);
     ok.dispatcher = scanSet("#f-disp", d.dispatcher);
+    if (empireByNumber()) { $("#f-disp").classList.add("filled"); ok.dispatcher = 1; }
     if (d.vehicle === "SUV" || d.vehicle === "Sedan") { setVehicle(d.vehicle); $("#f-veh").classList.add("filled"); ok.vehicle = 1; }
     if (typeof d.flight === "string" && /^[A-Za-z0-9]{2}\s?\d{1,4}[A-Za-z]?$/.test(d.flight.trim())) { ok.flight = scanSet("#f-flight", d.flight.trim().toUpperCase()); updateFlight(); }
     ok.pickup = scanSet("#f-pick", d.pickup);
@@ -2600,12 +2618,12 @@ select { background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w
   function scanImage(blob) {
     if (!smp || !blob) return;
     if (scanCtl) { $("#scanMsg").textContent = "Still reading the last screenshot…"; return; }
-    scanCtl = new AbortController();
+    var ctl = scanCtl = new AbortController();
     $("#scanMsg").textContent = "Reading the screenshot… this takes a few seconds.";
     $("#scanPick").disabled = true;
-    smp.json(scanPrompt(), { images: blob, signal: scanCtl.signal }).then(applyScan, function (e) {
-      $("#scanMsg").textContent = scanErr(e);
-    }).then(function () { scanCtl = null; $("#scanPick").disabled = false; $("#scanPaste").innerHTML = ""; });
+    smp.json(scanPrompt(), { images: blob, signal: ctl.signal }).then(function (d) { if (scanCtl === ctl) applyScan(d); }, function (e) {
+      if (scanCtl === ctl) $("#scanMsg").textContent = scanErr(e);
+    }).then(function () { if (scanCtl !== ctl) return; scanCtl = null; $("#scanPick").disabled = false; $("#scanPaste").innerHTML = ""; });
   }
   function imageFromClipboard(ev) {
     var cd = ev.clipboardData; if (!cd) return null;
@@ -2843,6 +2861,11 @@ select { background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w
     try { if (navigator.storage && navigator.storage.persist) navigator.storage.persist(); } catch (e) {}
     resetForm(); refreshLists(); updateBackupViews(); showView("jobs");
     dl = LOCAL_DL; assetsNs = LOCAL_ASSETS; setSync("local"); $("#scanBox").hidden = true; renderBackup(); LOCAL_ASSETS.load().then(function () { refreshLists(); });
+    var c = window.claude;
+    if (c && c.use) {
+      initScan(c);
+      c.use("downloads").then(function (x) { if (x) { dl = x; renderBackup(); } }).catch(function () {});
+    }
   }
   boot();
 })();
