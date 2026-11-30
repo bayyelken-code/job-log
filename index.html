@@ -334,6 +334,9 @@ select { background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w
 .rtxt span { display: block; font-size: 15px; line-height: 1.3; overflow-wrap: anywhere; }
 .go { width: 38px; height: 38px; border-radius: 50%; background: var(--fill); color: var(--ink); display: grid; place-items: center; text-decoration: none; }
 .go svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.tag.open { background: var(--violet-tint); color: var(--violet); }
+.jobcard.open { box-shadow: var(--shadow), inset 0 0 0 1.5px var(--violet); }
+.remind { margin-right: auto; display: inline-flex; align-items: center; color: var(--accent); font: 600 14px var(--font-body); padding: 10px 0 4px; text-decoration: none; }
 .jfoot { display: flex; justify-content: flex-end; border-top: .5px solid var(--line); margin: 0 -16px; padding: 0 16px; }
 .jdet { border: 0; background: none; color: var(--muted); font: 600 14px var(--font-body); padding: 10px 0 4px; cursor: pointer; }
 .jdet::after { content: " \203A"; }
@@ -367,7 +370,7 @@ select { background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w
         <label><input type="radio" name="jtype" value="Transfer">Transfer</label>
       </div>
       <div class="seg three" role="radiogroup" aria-label="Job outcome">
-        <label><input type="radio" name="jstatus" value="done" checked>Completed</label>
+        <label><input type="radio" name="jstatus" value="done" checked>Not cancelled</label>
         <label><input type="radio" name="jstatus" value="cxl_bill">Cancelled, billable</label>
         <label><input type="radio" name="jstatus" value="cxl_free">Cancelled, no charge</label>
       </div>
@@ -733,7 +736,7 @@ select { background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w
         <button class="btn ghost" type="button" id="bk-csv">Spreadsheet only (CSV, no screenshots)</button>
       </div>
       <p class="hint" id="bk-msg" style="margin-top:10px"></p>
-      <p class="hint" style="margin-top:6px">App version F9. Updates keep your jobs and rates.</p>
+      <p class="hint" style="margin-top:6px">App version F10. Updates keep your jobs and rates.</p>
       <hr style="border:0;border-top:1px dashed var(--line);margin:18px 0">
       <p class="hint" style="margin-bottom:10px">Restore: pick a backup file you downloaded earlier (ZIP or CSV). Jobs already in the app are skipped, so nothing doubles up. A ZIP also brings back the proof screenshots.</p>
       <input type="file" id="bk-file" accept=".zip,.csv,application/zip,text/csv" hidden>
@@ -1490,6 +1493,41 @@ select { background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w
     if (j.roundTrip) return '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 8h13M14.5 4.5 18 8l-3.5 3.5M19 16H6M9.5 12.5 6 16l3.5 3.5"/></svg>';
     return '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4.5 12h15M14 6.5l5.5 5.5-5.5 5.5"/></svg>';
   }
+  // ---------- open / completed ----------
+  // A job stays Open until its drop-off (transfer) or end (hourly) time is entered. Older jobs count as Completed.
+  var OPEN_FROM = "2026-11-29";
+  function isOpen(j) { return !isCxl(j) && !j.end && (j.date || "") >= OPEN_FROM; }
+  // A booked end time on an upcoming job goes in the notes, so it does not mark the job completed.
+  function noteBookedEnd(t) {
+    var line = "Booked until " + fmtTime(t), cur = $("#f-notes").value.trim();
+    if (cur.indexOf(line) < 0) $("#f-notes").value = cur ? cur + "\n" + line : line;
+  }
+  // ---------- calendar reminders, 70 minutes before ----------
+  // The times travel after the # sign, which the browser never sends to any server.
+  var REMIND_PAGE = "https://bayyelken-code.github.io/job-log/remind.html";
+  function reminders(j) {
+    if (isCxl(j) || !j.date || !isOpen(j)) return [];
+    var list = [], now = Date.now();
+    function add(key, date, time, num, where) {
+      if (!/^\d{1,2}:\d{2}$/.test(time || "")) return;
+      var p = date.split("-"), t = time.split(":");
+      if (new Date(+p[0], +p[1] - 1, +p[2], +t[0], +t[1]).getTime() <= now) return;
+      list.push({ u: j.id + "-" + key, d: date, t: time, n: num || "", w: where || "" });
+    }
+    if (j.type === "Transfer") add("p", j.date, j.start, j.jobNum, j.pickup);
+    else (j.assigned || []).forEach(function (a, i) {
+      var t = (j.assignedStart || [])[i], date = j.date;
+      if (t && j.start && t < j.start) { var p = date.split("-"), d = new Date(+p[0], +p[1] - 1, +p[2] + 1); date = d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0"); }
+      add("a" + i, date, t, a, "");
+    });
+    return list;
+  }
+  function remindLink(j, cls) {
+    var list = reminders(j); if (!list.length) return null;
+    var a = el("a", cls, list.length === 1 ? "Add reminder" : "Add " + list.length + " reminders");
+    a.href = REMIND_PAGE + "#" + encodeURIComponent(JSON.stringify(list)); a.target = "_blank"; a.rel = "noopener";
+    return a;
+  }
   // One short money word per job on the list: the amount due, Paid, TBD or No charge.
   function cardPay(j) {
     if (isFree(j)) return "No charge";
@@ -1504,11 +1542,12 @@ select { background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w
   }
   // One job on the list: type, money state with a tick, times, job number, dispatcher, vehicle, route with direction links, flight link.
   function jobCard(j) {
-    var hourly = j.type === "Hourly", cxl = isCxl(j), c = el("div", "jobcard" + (cxl ? " off" : ""));
+    var hourly = j.type === "Hourly", cxl = isCxl(j), c = el("div", "jobcard" + (cxl ? " off" : isOpen(j) ? " open" : ""));
     var top = el("div", "jtop"), ic = el("span", "tbadge " + (hourly ? "h" : "t")), main = el("div", "jmain"), tl = el("div", "jtype");
     ic.innerHTML = typeIcon(j);
     tl.append(document.createTextNode(j.type + (j.roundTrip ? " · round trip" : "")));
     if (j.jobNum) tl.append(el("span", "jnum", "#" + j.jobNum));
+    if (!cxl) tl.append(el("span", "tag " + (isOpen(j) ? "open" : "p"), isOpen(j) ? "Open" : "Completed"));
     var hrs = cxl ? null : hoursBetween(j.start, j.end), tm;
     if (hourly) tm = "Start " + fmtTime(j.start) + (j.end ? "  ·  End " + fmtTime(j.end) + (hrs != null ? "  ·  " + hrs + " h" : "") : "");
     else tm = "Pick-up " + fmtTime(j.start) + (j.end ? "  ·  Drop-off " + fmtTime(j.end) : "");
@@ -1564,7 +1603,7 @@ select { background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w
     }
     var det = el("button", "jdet", "Details"); det.type = "button";
     det.addEventListener("click", function () { openJob(j.id); });
-    var foot = el("div", "jfoot"); foot.append(det); c.append(foot);
+    var foot = el("div", "jfoot"), rm = remindLink(j, "remind"); if (rm) foot.append(rm); foot.append(det); c.append(foot);
     c.addEventListener("click", function (e) { if (!e.target.closest("a,button")) openJob(j.id); });
     return c;
   }
@@ -1607,7 +1646,7 @@ select { background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w
       rows.forEach(function (r) { if (!r[1]) return; var d = el("div", "drow"); d.append(el("small", null, r[0]), el("span", null, r[1])); g.append(d); });
       if (g.childNodes.length) box.append(g);
     }
-    var hrs = isCxl(j) ? null : hoursBetween(j.start, j.end), outcome = isCxl(j) ? (isFree(j) ? "Cancelled, no charge" : "Cancelled, billable") : "Completed";
+    var hrs = isCxl(j) ? null : hoursBetween(j.start, j.end), outcome = isCxl(j) ? (isFree(j) ? "Cancelled, no charge" : "Cancelled, billable") : isOpen(j) ? "Open, waiting for the " + (j.type === "Hourly" ? "end" : "drop-off") + " time" : "Completed";
     sec([["Time", fmtTime(j.start) + (j.end ? " – " + fmtTime(j.end) + (hrs != null ? " (" + hrs + " h)" : "") : "")], ["Outcome", outcome], ["Job #", j.jobNum], ["Dispatcher", j.dispatcher], ["Vehicle", j.vehicle], ["Job came from", j.source === "Direct" ? "Direct customer" : j.source === "Affiliate" ? "Affiliate (middle man)" : ""], ["Flight", j.flight]]);
     sec([["Pick-up", j.pickup], ["Stops", (j.stops || []).join("\n")], ["Drop-off", j.dropoff], ["Distance", j.miles != null ? fmtMiles(j) + (j.roundTrip ? " (round trip total)" : " (pick-up to drop-off)") : ""]]);
     if (j.assigned && j.assigned.length) sec([["Assigned jobs", j.assigned.map(function (a, i) { var t = (j.assignedStart || [])[i]; return "#" + a + (t ? ", " + fmtTime(t) : ""); }).join("\n")]]);
@@ -1624,6 +1663,7 @@ select { background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w
       links.forEach(function (l) { var a = el("a", "navlink", l[0]); a.href = l[1]; a.target = "_blank"; a.rel = "noopener"; nb.append(a); });
       box.append(nb);
     }
+    var rl = remindLink(j, "btn"); if (rl) box.append(rl);
     var acts = el("div", "actions"), ed = el("button", "btn primary", "Edit job"), dl = el("button", "btn danger", "Delete job");
     ed.type = "button"; dl.type = "button";
     ed.addEventListener("click", function () { closeJob(); loadIntoForm(state.jobs[id]); });
@@ -1956,7 +1996,7 @@ select { background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w
     $("#f-src").value = r.aff ? "Affiliate" : "Direct";
     if (r.hourly) {
       var st = hmMin($("#c-time").value);
-      if (st != null && r.hours > 0) { var e = (st + Math.round(r.hours * 60)) % 1440; $("#f-end").value = String(Math.floor(e / 60)).padStart(2, "0") + ":" + String(e % 60).padStart(2, "0"); }
+      if (st != null && r.hours > 0) { var e = (st + Math.round(r.hours * 60)) % 1440; var be = String(Math.floor(e / 60)).padStart(2, "0") + ":" + String(e % 60).padStart(2, "0"); if ($("#f-date").value >= todayStr()) noteBookedEnd(be); else $("#f-end").value = be; }
     } else {
       $("#f-round").checked = r.rt;
       $("#f-miles").value = r.miles > 0 ? String(r.miles) : "";
@@ -1966,7 +2006,7 @@ select { background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w
     var how = r.hourly
       ? r.billH + " h x " + money0(r.s.hrate)
       : "first " + r.s.basemi + " mi " + money0(r.base) + (r.extraMi > 0 ? ", " + r.extraMi + " mi x " + money0(r.rate) : "");
-    $("#f-notes").value = (r.aff ? "Dispatcher job (affiliate)" : "Customer job (direct)") + ". Asked " + money0(asked) + (isNaN(q) ? "" : ", agreed " + money0(q)) + ". " +
+    var booked = $("#f-notes").value.trim(); $("#f-notes").value = (booked ? booked + ". " : "") + (r.aff ? "Dispatcher job (affiliate)" : "Customer job (direct)") + ". Asked " + money0(asked) + (isNaN(q) ? "" : ", agreed " + money0(q)) + ". " +
       how + (r.sedan ? ", minus " + r.spct + "% sedan discount" : "") + (r.aff ? ", minus " + r.pct + "% affiliate discount" : "") + (r.air ? ", airport meet and greet " + money0(r.air) + ", airport fee " + money0(r.airgov) + (r.park ? ", parking " + money0(r.park) : "") : "") + (r.over ? ", overnight " + money0(r.over) : "") + (r.retApplies ? ", return " + r.ret + " mi " + money0(r.retFee) : "") + ".";
     updateFlight(); applyType(); applyPay();
     showView("new");
@@ -2540,7 +2580,7 @@ select { background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w
       var n = 0;
       function fillIf(sel, v) { var f = $(sel); if (v != null && String(v).trim() && !f.value.trim()) { f.value = String(v).trim(); f.classList.add("filled"); n++; } }
       if (/^\d{1,2}:\d{2}$/.test(d.cancelledTime || "")) fillIf("#f-cxltime", d.cancelledTime.padStart(5, "0"));
-      fillIf("#f-cxlby", d.cancelledBy); fillIf("#f-cxlnote", d.summary); fillIf("#f-job", d.jobNum); empireByNumber();
+      fillIf("#f-cxlby", d.cancelledBy); fillIf("#f-cxlnote", d.summary); var hadNum = $("#f-job").value.trim(); fillIf("#f-job", d.jobNum); if (!hadNum && $("#f-job").value.trim()) $("#f-disp").value = "EmpireCls";
       var s = jstatus(), clash = (d.billable === true && s === "cxl_free") || (d.billable === false && s === "cxl_bill");
       $("#proofMsg").textContent += (n ? " Read the text and filled " + n + (n === 1 ? " box" : " boxes") + " (outlined in gold). Check them." : "") +
         (clash ? " The message says " + (d.billable ? "billable" : "no charge") + ", but the outcome above says the opposite. Check it." : "");
@@ -2571,10 +2611,10 @@ select { background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w
     var hourly = jtype() === "Hourly";
     if (/^\d{4}-\d{2}-\d{2}$/.test(d.date || "")) { ok.date = scanSet("#f-date", d.date); }
     if (/^\d{1,2}:\d{2}$/.test(d.start || "")) { ok.start = scanSet("#f-start", d.start.padStart(5, "0")); }
-    if (hourly && /^\d{1,2}:\d{2}$/.test(d.end || "")) { ok.end = scanSet("#f-end", d.end.padStart(5, "0")); }
+    if (hourly && /^\d{1,2}:\d{2}$/.test(d.end || "")) { if ($("#f-date").value >= todayStr()) noteBookedEnd(d.end.padStart(5, "0")); else ok.end = scanSet("#f-end", d.end.padStart(5, "0")); }
     ok.jobNum = scanSet("#f-job", d.jobNum);
     ok.dispatcher = scanSet("#f-disp", d.dispatcher);
-    if (empireByNumber()) { $("#f-disp").classList.add("filled"); ok.dispatcher = 1; }
+    if (ok.jobNum) { $("#f-disp").value = "EmpireCls"; $("#f-disp").classList.add("filled"); ok.dispatcher = 1; }
     if (d.vehicle === "SUV" || d.vehicle === "Sedan") { setVehicle(d.vehicle); $("#f-veh").classList.add("filled"); ok.vehicle = 1; }
     if (typeof d.flight === "string" && /^[A-Za-z0-9]{2}\s?\d{1,4}[A-Za-z]?$/.test(d.flight.trim())) { ok.flight = scanSet("#f-flight", d.flight.trim().toUpperCase()); updateFlight(); }
     ok.pickup = scanSet("#f-pick", d.pickup);
@@ -2859,7 +2899,7 @@ select { background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w
 
   // ---------- self-update (web address only; a Claude artifact updates itself) ----------
   // A Home Screen app can stay open for days, so each time it comes to the front it looks for a newer version.
-  var APP_VERSION = 9, updChecking = false;
+  var APP_VERSION = 10, updChecking = false;
   function checkUpdate() {
     if (window.claude || location.protocol !== "https:" || updChecking || document.visibilityState !== "visible") return;
     updChecking = true;

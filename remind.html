@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Job reminders</title>
+<style>
+:root{color-scheme:light dark}
+body{margin:0 auto;padding:24px 16px;font:17px/1.45 -apple-system,BlinkMacSystemFont,system-ui,sans-serif;max-width:560px}
+h1{font-size:26px;margin:0 0 12px}li{margin-bottom:8px}
+button,a.btn{display:block;width:100%;box-sizing:border-box;text-align:center;padding:15px;margin-top:12px;border:0;border-radius:14px;font:600 17px -apple-system,system-ui,sans-serif;background:#2F6B5C;color:#fff;text-decoration:none}
+button{background:#8883;color:inherit}p.s{font-size:14px;opacity:.75}[hidden]{display:none!important}
+</style></head><body>
+<h1>Job reminders</h1>
+<p id="intro"></p><ul id="list"></ul>
+<a class="btn" id="add" hidden>Add to Calendar</a>
+<button type="button" id="share" hidden>Didn't work? Share the file instead</button>
+<p class="s">Each alert rings 70 minutes before the start time. If a job changes or is cancelled, edit or delete the event in Calendar. Your job times stay on this phone.</p>
+<script>
+(function () {
+  var $ = function (i) { return document.getElementById(i); }, items = [];
+  window.addEventListener("hashchange", function () { location.reload(); });
+  try { items = JSON.parse(decodeURIComponent(location.hash.slice(1))); } catch (e) {}
+  if (!Array.isArray(items)) items = [];
+  items = items.filter(function (x) { return x && /^\d{4}-\d{2}-\d{2}$/.test(x.d) && /^\d{1,2}:\d{2}$/.test(x.t); });
+  if (!items.length) { $("intro").textContent = "No upcoming times. Open this page from a job's Add reminder link."; return; }
+  function two(n) { return String(n).padStart(2, "0"); }
+  function when(x) { var d = x.d.split("-"), t = x.t.split(":"); return new Date(+d[0], +d[1] - 1, +d[2], +t[0], +t[1]); }
+  function stamp(d) { return d.getFullYear() + two(d.getMonth() + 1) + two(d.getDate()) + "T" + two(d.getHours()) + two(d.getMinutes()) + "00"; }
+  function clock(d) { return d.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" }); }
+  function esc(s) { return String(s).replace(/\\/g, "\\\\").replace(/\r?\n/g, "\\n").replace(/[,;]/g, "\\$&"); }
+  var out = ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//Job Log//Reminders//EN", "CALSCALE:GREGORIAN"];
+  var late = 0;
+  items.forEach(function (x) {
+    var start = when(x), route = new Date(start.getTime() - 60 * 60000), alertAt = new Date(start.getTime() - 70 * 60000);
+    var title = "Be en route by " + clock(route) + " (start " + clock(start) + ")" + (x.n ? " #" + x.n : "");
+    if (alertAt.getTime() <= Date.now()) late++;
+    out.push("BEGIN:VEVENT", "UID:" + String(x.u || stamp(start)).replace(/[^\w-]/g, "") + "@joblog", "DTSTAMP:" + new Date().toISOString().replace(/[-:]|\.\d{3}/g, ""),
+      "DTSTART:" + stamp(start), "DTEND:" + stamp(new Date(start.getTime() + 15 * 60000)), "SUMMARY:" + esc(title));
+    if (x.w) out.push("LOCATION:" + esc(x.w));
+    out.push("BEGIN:VALARM", "ACTION:DISPLAY", "DESCRIPTION:" + esc(title), "TRIGGER:-PT70M", "END:VALARM", "END:VEVENT");
+    var li = document.createElement("li");
+    li.textContent = start.toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric" }) + ": start " + clock(start) + ", alert " + clock(alertAt) + (x.n ? " (#" + x.n + ")" : "");
+    $("list").appendChild(li);
+  });
+  out.push("END:VCALENDAR");
+  $("intro").textContent = late ? "Warning: " + late + (late === 1 ? " start time is" : " start times are") + " less than 70 minutes away, so no alert will ring for " + (late === 1 ? "it" : "them") + ". Check the time now." : "Tap Add to Calendar, then confirm.";
+  var text = out.join("\r\n") + "\r\n", blob = new Blob([text], { type: "text/calendar" });
+  $("add").href = URL.createObjectURL(blob); $("add").hidden = false;
+  window.__ics = text;
+  var file = null; try { file = new File([blob], "job-reminders.ics", { type: "text/calendar" }); } catch (e) {}
+  if (file && navigator.canShare && navigator.canShare({ files: [file] })) {
+    $("share").hidden = false; $("share").onclick = function () { navigator.share({ files: [file] }).catch(function () {}); };
+  }
+})();
+</script>
+</body></html>
