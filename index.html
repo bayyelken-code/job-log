@@ -511,6 +511,11 @@ select { background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w
   </section>
 
   <section class="view" id="v-report" hidden>
+<!--BAL-START-->
+    <div class="group" style="margin-bottom:14px">
+      <button class="grow" type="button" id="r-gobal"><div class="gl"><b>Car rental balance</b><small>Weekly rent and charges against what you earned</small></div><span class="gv">&rsaquo;</span></button>
+    </div>
+<!--BAL-END-->
     <div class="group" style="margin-bottom:14px">
       <button class="grow" type="button" id="r-gobackup"><div class="gl"><b>Backup and restore</b><small id="r-bklast">Last file backup: never</small></div><span class="gv">&rsaquo;</span></button>
     </div>
@@ -556,6 +561,35 @@ select { background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w
       <button class="btn primary" type="button" id="r-export">Download this report (CSV)</button>
     </div>
   </section>
+
+<!--BAL-START-->
+  <section class="view" id="v-bal" hidden>
+    <button class="btn small ghost" type="button" id="al-back" style="padding-left:0;margin-bottom:6px">&lsaquo; Report</button>
+    <div class="hero" style="margin-top:6px">
+      <div class="hl" id="al-hl">Balance</div>
+      <div class="hv" id="al-hv">$0.00</div>
+      <div class="hs" id="al-hs"></div>
+      <div class="hs" id="al-hs2" style="margin-top:4px"></div>
+    </div>
+    <div class="actions" style="margin-bottom:14px">
+      <button class="btn primary" type="button" id="al-enter">Enter last week's charges</button>
+      <button class="btn" type="button" id="al-settle">Record a payment</button>
+    </div>
+    <div class="group" id="al-list"></div>
+    <p class="hint" style="margin:8px 4px 0">Tap any week to change its charges. A week runs Monday to Sunday and shows once it has ended. Uber and Lyft come from Earnings. Jobs count when their dispatcher is <b id="al-who"></b>.</p>
+    <div class="card" style="margin-top:14px;display:grid;gap:12px">
+      <h2 style="margin:0">Settings</h2>
+      <label class="f" for="al-owner" >Who you rent the car from<input type="text" id="al-owner" placeholder="Name, as you type it in Dispatcher"></label>
+      <div class="row">
+        <label class="f" for="al-rent">Rent per week ($)<input type="number" id="al-rent" inputmode="decimal" step="1" min="0"></label>
+        <label class="f" for="al-from">Start from the week of<input type="date" id="al-from"></label>
+      </div>
+      <p class="hint" style="margin:0">The balance starts at $0 in that week. A new rent applies from now on; past weeks keep theirs.</p>
+      <p class="err" id="al-err" role="alert"></p>
+      <button class="btn small" type="button" id="al-save">Save settings</button>
+    </div>
+  </section>
+<!--BAL-END-->
 
   <section class="view" id="v-rates" hidden>
     <button class="btn small ghost" type="button" id="rt-back" style="padding-left:0;margin-bottom:6px">&lsaquo; Report</button>
@@ -736,7 +770,7 @@ select { background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w
         <button class="btn ghost" type="button" id="bk-csv">Spreadsheet only (CSV, no screenshots)</button>
       </div>
       <p class="hint" id="bk-msg" style="margin-top:10px"></p>
-      <p class="hint" style="margin-top:6px">App version F10. Updates keep your jobs and rates.</p>
+      <p class="hint" style="margin-top:6px">App version F11. Updates keep your jobs and rates.</p>
       <hr style="border:0;border-top:1px dashed var(--line);margin:18px 0">
       <p class="hint" style="margin-bottom:10px">Restore: pick a backup file you downloaded earlier (ZIP or CSV). Jobs already in the app are skipped, so nothing doubles up. A ZIP also brings back the proof screenshots.</p>
       <input type="file" id="bk-file" accept=".zip,.csv,application/zip,text/csv" hidden>
@@ -827,6 +861,74 @@ select { background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w
   <img id="lbImg" alt="">
 </div>
 
+<!--BAL-START-->
+<style>
+#balWk, #balSt { position: fixed; inset: 0; z-index: 40; background: rgba(0, 0, 0, .38); display: grid; align-items: end; }
+.alpos { color: var(--ok); } .alneg { color: var(--danger); }
+.xrow { display: grid; grid-template-columns: 1fr 104px auto; gap: 8px; align-items: center; margin-bottom: 8px; }
+.sumline { display: flex; justify-content: space-between; gap: 12px; padding: 3px 0; font-variant-numeric: tabular-nums; }
+.sumline.total { border-top: .5px solid var(--line); margin-top: 6px; padding-top: 8px; font-weight: 700; }
+</style>
+<div id="balWk" role="dialog" aria-modal="true" aria-labelledby="balWkTitle" hidden>
+  <div class="sheet">
+    <div class="grab"></div>
+    <div class="sheethead"><button type="button" id="balWkClose">Cancel</button><h2 id="balWkTitle">Week</h2><span style="width:56px"></span></div>
+    <form id="balWkForm" autocomplete="off" novalidate style="display:grid;gap:14px">
+      <div class="cap" style="margin:0">Charges</div>
+      <div class="row">
+        <label class="f" for="aw-rent">Rent ($)<input type="number" id="aw-rent" inputmode="decimal" step="0.01" min="0"></label>
+        <label class="f" for="aw-air">Airport / LAX ($)<input type="number" id="aw-air" inputmode="decimal" step="0.01" min="0" placeholder="0"></label>
+      </div>
+      <div class="row">
+        <label class="f" for="aw-fast">Fast track ($)<input type="number" id="aw-fast" inputmode="decimal" step="0.01" min="0" placeholder="0"></label>
+        <div></div>
+      </div>
+      <div>
+        <div id="aw-extra"></div>
+        <button class="btn small" type="button" id="aw-add">+ Add another charge</button>
+      </div>
+      <label class="f" for="aw-credit">Credit in your favor ($)<input type="number" id="aw-credit" inputmode="decimal" step="0.01" min="0" placeholder="0"></label>
+      <div class="card" id="balWkInfo" style="padding:12px 14px;font-size:15px;line-height:1.5"></div>
+      <label class="f" for="aw-total"><span id="aw-totlab">Total on their message</span><input type="number" id="aw-total" inputmode="decimal" step="0.01" placeholder="Optional, to compare"></label>
+      <p class="hint" id="aw-cmp" style="margin:-6px 0 0"></p>
+      <label class="f" for="aw-note">Notes<textarea id="aw-note"></textarea></label>
+      <p class="err" id="balWkErr" role="alert"></p>
+      <div class="actions"><button class="btn primary" type="submit">Save week</button></div>
+    </form>
+  </div>
+</div>
+<div id="balSt" role="dialog" aria-modal="true" aria-labelledby="balStTitle" hidden>
+  <div class="sheet">
+    <div class="grab"></div>
+    <div class="sheethead"><button type="button" id="balStClose">Cancel</button><h2 id="balStTitle">Payment</h2><span style="width:56px"></span></div>
+    <form id="balStForm" autocomplete="off" novalidate style="display:grid;gap:14px">
+      <div class="card" id="as-prev" style="padding:12px 14px;font-size:15px;line-height:1.5"></div>
+      <div class="seg" role="radiogroup" aria-label="Who paid">
+        <label><input type="radio" name="asdir" value="me" checked><span id="as-them">They paid me</span></label>
+        <label><input type="radio" name="asdir" value="him"><span id="as-me">I paid them</span></label>
+      </div>
+      <div class="row">
+        <label class="f" for="as-amt">Amount ($)<input type="number" id="as-amt" inputmode="decimal" step="0.01" min="0" placeholder="0"></label>
+        <label class="f" for="as-date">Date<input type="date" id="as-date"></label>
+      </div>
+      <details hidden>
+        <summary class="hint" style="padding:6px 0;cursor:pointer">Compare with an EmpireCls term (optional)</summary>
+        <div class="row" style="margin-top:8px">
+          <label class="f" for="as-start">Term from<input type="date" id="as-start"></label>
+          <label class="f" for="as-end">Term to<input type="date" id="as-end"></label>
+        </div>
+        <label class="f" for="as-emp" style="margin-top:10px">EmpireCls paid for your jobs in that term ($)<input type="number" id="as-emp" inputmode="decimal" step="0.01" min="0"></label>
+      </details>
+      <label class="f" for="as-note">Notes<textarea id="as-note"></textarea></label>
+      <p class="err" id="balStErr" role="alert"></p>
+      <div class="actions">
+        <button class="btn primary" type="submit">Save payment</button>
+        <button class="btn danger" type="button" id="balStDel" hidden>Delete payment</button>
+      </div>
+    </form>
+  </div>
+</div>
+<!--BAL-END-->
 <div id="delDlg" role="dialog" aria-modal="true" aria-labelledby="delTitle" hidden>
   <div class="dlgcard">
     <h2 id="delTitle">Delete?</h2>
@@ -1003,13 +1105,14 @@ select { background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w
   // ---------- views ----------
   function showView(v) {
     state.view = v;
-    ["new", "jobs", "rides", "report", "rates", "calc", "backup"].forEach(function (n) { $("#v-" + n).hidden = n !== v; });
-    var tab = v === "backup" || v === "rates" || v === "calc" || v === "ali" ? "report" : v;
+    ["new", "jobs", "rides", "report", "rates", "calc", "backup", "bal"].forEach(function (n) { $("#v-" + n).hidden = n !== v; });
+    var tab = v === "backup" || v === "rates" || v === "calc" || v === "bal" ? "report" : v;
     document.querySelectorAll("nav.tabs button").forEach(function (b) {
       if (b.dataset.v === tab) b.setAttribute("aria-current", "page"); else b.removeAttribute("aria-current");
     });
     $("#screenTitle").textContent = { jobs: "Jobs", "new": state.editing ? "Edit Job" : "New Job", rides: "Earnings", report: "Report", rates: "Rate Stats", calc: "Price Calculator", backup: "Backup" }[v] || "Job Log";
     if (v === "rides") renderRides();
+    if (v === "bal") { $("#screenTitle").textContent = "Rental Balance"; renderBal(); }
     if (v === "rates") { renderRates(); renderQuote(); }
     if (v === "calc") { if (!$("#c-date").value) resetCalc(); else renderCalc(); }
     if (v === "jobs") renderList();
@@ -1368,6 +1471,7 @@ select { background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w
     if (state.view === "jobs") renderList();
     if (state.view === "report") renderReport();
     if (state.view === "rides") renderRides();
+    if (state.view === "bal") renderBal();
     if (state.view === "rates") { renderRates(); renderQuote(); }
     updateBackupViews();
   }
@@ -2074,6 +2178,7 @@ select { background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w
         rs.forEach(function (r) { lines.push([r.company, r.start, r.end, r.amount, r.notes].map(csvCell).join(",")); });
       }
     }
+    if (withRides) balCsv(lines);
     return "﻿" + lines.join("\r\n");
   }
   // ---------- ZIP (store-only, no library) ----------
@@ -2220,6 +2325,9 @@ select { background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w
   function jobKey(j) { return [j.date, j.start, j.jobNum, j.pickup, j.dropoff, j.type].join("|").toLowerCase(); }
   function restoreFrom(text, zipFiles) {
     var msg = $("#bk-restore-msg"), rows = parseCsv(text), withProofs = [], rideRows = [];
+    var balRows = [], bAt = -1;
+    rows.forEach(function (r, i) { if (bAt < 0 && r.length === 1 && r[0].trim() === "Rental balance") bAt = i; });
+    if (bAt >= 0) { balRows = rows.slice(bAt + 2); rows = rows.slice(0, bAt); }
     var rsAt = -1;
     rows.forEach(function (r, i) { if (rsAt < 0 && r.length === 1 && r[0].trim() === "Rideshare weeks") rsAt = i; });
     if (rsAt >= 0) { rideRows = rows.slice(rsAt + 2); rows = rows.slice(0, rsAt); }
@@ -2283,7 +2391,9 @@ select { background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w
     if (rAdded) { saveRides(); renderRides(); if (db) pushRides(); }
     saveLocal(); refreshLists(); if (db) pushPending();
     var base = "Restored " + added + (added === 1 ? " job" : " jobs") + ". Skipped " + skipped + " already in the app" + (bad ? ". " + bad + " rows could not be read." : ".") + (rideRows.length ? " Rideshare weeks restored: " + rAdded + ", skipped " + rSkipped + "." : "");
+    var balAdded = restoreBalRows(balRows);
     msg.textContent = base;
+    if (balAdded) msg.textContent = base = base + " Rental balance records restored: " + balAdded + ".";
     toast(added + (added === 1 ? " job restored" : " jobs restored"));
     if (!withProofs.length) return;
     if (!zipFiles) { msg.textContent = base + " This spreadsheet names proof screenshots but does not contain them. Restore from the ZIP file to bring them back."; return; }
@@ -2897,9 +3007,288 @@ select { background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w
   $("#delDlg").addEventListener("click", function (e) { if (e.target === this) closeDelete(); });
   document.addEventListener("keydown", function (e) { if (e.key === "Escape" && !$("#delDlg").hidden) closeDelete(); });
 
+  /*BAL-START*/
+  // ---------- weekly car balance ----------
+  // Charges (rent, fees, extras) against Uber, Lyft and the jobs the car owner dispatched. Balance > 0: they owe you. < 0: you owe them.
+  var bal = lsGet("cjl.rental", {}), balPushing = false, balWkEdit = null, balStEdit = null, balWkCur = null;
+  var FIXED_OWNER = "", FIXED_SHORT = "", RENT_DEFAULT = 0;
+  function saveBal() { lsSet("cjl.rental", bal); }
+  function getBalPending() { return lsGet("cjl.rentalpending", []); }
+  function setBalPending(id, on) {
+    var p = getBalPending().filter(function (x) { return x !== id; });
+    if (on) p.push(id);
+    lsSet("cjl.rentalpending", p);
+  }
+  function r2(n) { return Math.round(n * 100) / 100; }
+  function sMoney(n) { return (n < 0 ? "\u2212" : "+") + fmtMoney(Math.abs(n)); }
+  function balSettings() { var s = bal.settings || {}; return { rent: s.rent != null ? s.rent : RENT_DEFAULT, from: s.from || "", owner: FIXED_OWNER || s.owner || "" }; }
+  function who() { return FIXED_SHORT || balSettings().owner || "the owner"; }
+  function Who() { var w = who(); return w.charAt(0).toUpperCase() + w.slice(1); }
+  function persistBal(d) { d.updated = Date.now(); bal[d.id] = d; saveBal(); setBalPending(d.id, true); if (db) pushBal(); }
+  function pushBal() {
+    if (!db || balPushing) return Promise.resolve();
+    balPushing = true;
+    var chain = Promise.resolve();
+    getBalPending().slice().forEach(function (id) {
+      chain = chain.then(function () {
+        var d = bal[id];
+        if (!d) { setBalPending(id, false); return; }
+        return db.doc("rental/" + id).set(d).then(function () { setBalPending(id, false); });
+      });
+    });
+    return chain.catch(function () { setSync("offline"); }).then(function () { balPushing = false; });
+  }
+  function onBalSnap(snap) {
+    var fromCache = snap.metadata.fromCache;
+    if (fromCache && snap.empty) return;
+    var remote = {}, merged = {}, k;
+    snap.docs.forEach(function (d) { if (d.exists) remote[d.id] = d.data(); });
+    if (!fromCache && snap.empty) Object.keys(bal).forEach(function (id) { setBalPending(id, true); });
+    for (k in remote) merged[k] = remote[k];
+    getBalPending().forEach(function (id) { if (bal[id]) merged[id] = bal[id]; });
+    bal = merged; saveBal(); if (state.view === "bal") renderBal();
+    if (!fromCache && getBalPending().length) pushBal();
+  }
+  function deleteBal(id) {
+    delete bal[id]; saveBal(); setBalPending(id, false);
+    if (db) db.doc("rental/" + id).delete().catch(function () { toast("Deleted here; cloud copy not removed"); });
+  }
+  function balJobsIn(lo, hi) {
+    var sum = 0, n = 0, owner = dispKey(balSettings().owner);
+    if (owner) Object.keys(state.jobs).forEach(function (k) { var j = state.jobs[k]; if (dispKey(j.dispatcher) === owner && j.date >= lo && j.date <= hi) { sum += isFree(j) ? 0 : (j.price || 0); n++; } });
+    return { sum: r2(sum), n: n };
+  }
+  // Extra charges and credit. Older records had one signed "other" number.
+  function extrasOf(w) { return w.extras || (w.other < 0 ? [{ n: "Other", a: r2(-w.other) }] : []); }
+  function creditOf(w) { return w.credit != null ? w.credit : (w.other > 0 ? w.other : 0); }
+  function sumExtras(list) { return r2(list.reduce(function (s, x) { return s + (x.a || 0); }, 0)); }
+  function balWeeks() {
+    var st = balSettings(), out = [];
+    if (!st.from) return out;
+    var cur = dAdd(mondayOf(todayStr()), -7), rs = sortedRides(); // only completed weeks count
+    for (var m = mondayOf(st.from); m <= cur; m = dAdd(m, 7)) {
+      var e = dAdd(m, 6), w = bal["w" + m] || {}, uber = 0, lyft = 0, aj = balJobsIn(m, e);
+      rs.forEach(function (r) { var x = rideEff(r); if (x >= m && x <= e) { if (r.company === "Uber") uber += r.amount; else lyft += r.amount; } });
+      var rent = w.rent != null ? w.rent : st.rent, air = w.air || 0, fast = w.fast || 0, extras = extrasOf(w), credit = creditOf(w), U = r2(uber), Ly = r2(lyft);
+      var charges = r2(rent + air + fast + sumExtras(extras)), earned = r2(U + Ly + aj.sum + credit), net = r2(earned - charges);
+      var at = w.aliTotal != null ? w.aliTotal : null, netA = at != null ? r2(-at) : net;
+      out.push({ m: m, e: e, uber: U, lyft: Ly, aj: aj.sum, n: aj.n, rent: rent, air: air, fast: fast, extras: extras, credit: credit, charges: charges, earned: earned,
+        aliTotal: at, note: w.note || "", hasRent: w.rent != null, entered: !!bal["w" + m], net: net, hasStmt: at != null, netA: netA, diff: r2(netA - net) });
+    }
+    return out;
+  }
+  // Weeks and payments in date order with a running balance. skipId leaves one payment out (used while editing it).
+  function balLedger(skipId) {
+    var ev = balWeeks().map(function (w) { return { t: w.m, o: 0, w: w, d: w.net }; });
+    Object.keys(bal).forEach(function (k) { var d = bal[k]; if (d.kind === "set" && d.id !== skipId) ev.push({ t: d.date, o: 1, s: d, d: r2((d.adj || 0) - (d.paid || 0)) }); });
+    ev.sort(function (a, b) { return a.t < b.t ? -1 : a.t > b.t ? 1 : a.o - b.o; });
+    var total = 0, dsum = 0, has = false; ev.forEach(function (x) { total = r2(total + x.d); x.bal = total; if (x.w && x.w.hasStmt) { has = true; dsum += x.w.diff; } });
+    return { ev: ev, total: total, totalA: r2(total + dsum), hasStmt: has };
+  }
+  function owes(t) { return t > 0.004 ? Who() + " owes you " + fmtMoney(t) : t < -0.004 ? "you owe " + who() + " " + fmtMoney(-t) : "settled"; }
+  function renderBal() {
+    var st = balSettings(), L = balLedger(), list = $("#al-list"); list.innerHTML = ""; $("#al-hs2").textContent = "";
+    if (document.activeElement !== $("#al-rent")) $("#al-rent").value = st.rent || "";
+    if (document.activeElement !== $("#al-from")) $("#al-from").value = st.from || dAdd(mondayOf(todayStr()), -7);
+    if (document.activeElement !== $("#al-owner")) $("#al-owner").value = FIXED_OWNER || st.owner;
+    $("#al-who").textContent = st.owner || "the name you put in Settings";
+    if (!st.from) {
+      $("#al-hl").textContent = "Not started"; $("#al-hv").textContent = "$0.00";
+      $("#al-hs").textContent = "Fill in Settings below, then tap Save settings.";
+      list.append(grow("No weeks yet", "The balance starts at $0 from the week you choose.", ""));
+      return;
+    }
+    var t = L.total;
+    $("#al-hl").textContent = t > 0.004 ? Who() + " owes you" : t < -0.004 ? "You owe " + who() : "All settled";
+    $("#al-hv").textContent = fmtMoney(Math.abs(t) < 0.005 ? 0 : Math.abs(t));
+    $("#al-hs").textContent = "Since the week of " + fmtMD(mondayOf(st.from)) + " · rent " + fmtMoney(st.rent) + " a week";
+    if (L.hasStmt) $("#al-hs2").textContent = Math.abs(L.totalA - L.total) < 0.005 ? "Matches their totals." : "By their totals: " + owes(L.totalA) + ".";
+    if (!L.ev.length) list.append(grow("No completed week yet", "The first week shows after Sunday " + fmtMD(dAdd(mondayOf(st.from), 6)) + ".", ""));
+    L.ev.slice().reverse().forEach(function (x) {
+      var row;
+      if (x.w) {
+        var w = x.w;
+        row = grow(fmtMD(w.m) + " – " + fmtMD(w.e), "Charges " + fmtMoney(w.charges) + " · Earned " + fmtMoney(w.earned) + (w.entered ? "" : " · tap to enter fees") + (w.hasStmt && Math.abs(w.diff) > 0.004 ? " · their total differs" : ""), sMoney(w.net), "Balance " + sMoney(x.bal), function () { openBalWeek(w); });
+        row.querySelector(".gv").classList.add(w.net >= 0 ? "alpos" : "alneg");
+      } else {
+        var s = x.s;
+        row = grow("Payment · " + fmtMD(s.date), s.paid >= 0 ? Who() + " paid you " + fmtMoney(s.paid) : "You paid " + who() + " " + fmtMoney(-s.paid), sMoney(x.d), "Balance " + sMoney(x.bal), function () { openBalSet(s); });
+        row.classList.add("sub");
+      }
+      list.append(row);
+    });
+  }
+  $("#r-gobal").addEventListener("click", function () { showView("bal"); });
+  $("#al-back").addEventListener("click", function () { showView("report"); });
+  $("#al-enter").addEventListener("click", function () {
+    var weeks = balWeeks();
+    if (!weeks.length) { toast("Save the settings first, starting from a week that has ended"); $("#al-rent").focus(); return; }
+    openBalWeek(weeks[weeks.length - 1]);
+  });
+  $("#al-save").addEventListener("click", function () {
+    var err = $("#al-err"), rent = parseFloat($("#al-rent").value), from = $("#al-from").value, owner = $("#al-owner").value.trim(), old = balSettings();
+    if (!FIXED_OWNER && !owner) { err.textContent = "Enter who you rent the car from."; return; }
+    if (isNaN(rent) || rent < 0) { err.textContent = "Enter the weekly rent."; return; }
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(from)) { err.textContent = "Choose the first week."; return; }
+    err.textContent = "";
+    // Past weeks keep the rent they had: freeze the old rent into every earlier week that has none of its own.
+    if (old.from && old.rent !== rent) balWeeks().forEach(function (w) { if (!w.hasRent) { var d = bal["w" + w.m] || { id: "w" + w.m, kind: "week", week: w.m }; d.rent = old.rent; persistBal(d); } });
+    persistBal({ id: "settings", kind: "settings", rent: rent, from: mondayOf(from), owner: FIXED_OWNER ? "" : owner });
+    renderBal(); toast("Saved");
+  });
+  // ---- week sheet ----
+  function numOf(id) { var v = $(id).value.trim(); if (v === "") return null; var x = parseFloat(v); return isNaN(x) ? null : x; }
+  function addExtraRow(x) {
+    var row = el("div", "xrow"), n = el("input"), a = el("input"), del = el("button", "btn small ghost", "Remove");
+    n.type = "text"; n.placeholder = "What for"; n.value = x ? x.n : ""; n.setAttribute("aria-label", "Charge name");
+    a.type = "number"; a.inputMode = "decimal"; a.step = "0.01"; a.min = "0"; a.placeholder = "$"; a.value = x ? x.a : ""; a.setAttribute("aria-label", "Charge amount");
+    del.type = "button"; del.addEventListener("click", function () { row.remove(); balWkUpdate(); });
+    a.addEventListener("input", balWkUpdate);
+    row.append(n, a, del); $("#aw-extra").append(row);
+    return row;
+  }
+  function readExtras() {
+    return Array.prototype.map.call($("#aw-extra").children, function (row) {
+      var i = row.querySelectorAll("input"), a = parseFloat(i[1].value);
+      return { n: i[0].value.trim() || "Other", a: isNaN(a) ? 0 : r2(a) };
+    }).filter(function (x) { return x.a !== 0; });
+  }
+  function balWkSum() {
+    var charges = r2((numOf("#aw-rent") || 0) + (numOf("#aw-air") || 0) + (numOf("#aw-fast") || 0) + sumExtras(readExtras()));
+    var w = balWkCur, earned = r2(w.uber + w.lyft + w.aj + (numOf("#aw-credit") || 0));
+    return { charges: charges, earned: earned, net: r2(earned - charges) };
+  }
+  function balWkUpdate() {
+    if (!balWkCur) return;
+    var w = balWkCur, s = balWkSum(), at = numOf("#aw-total"), info = $("#balWkInfo"); info.innerHTML = "";
+    function line(label, value, cls) { var d = el("div", "sumline" + (cls ? " " + cls : "")); d.append(el("span", null, label), el("span", null, value)); info.append(d); }
+    line("Charges", fmtMoney(s.charges));
+    line("Uber", "\u2212 " + fmtMoney(w.uber));
+    line("Lyft", "\u2212 " + fmtMoney(w.lyft));
+    line(Who() + " jobs (" + w.n + ")", "\u2212 " + fmtMoney(w.aj));
+    if (numOf("#aw-credit")) line("Credit", "\u2212 " + fmtMoney(numOf("#aw-credit")));
+    line(s.net > 0.004 ? Who() + " owes you" : "You owe " + who(), fmtMoney(Math.abs(s.net)), "total");
+    var cmp = $("#aw-cmp");
+    if (at == null) { cmp.textContent = ""; return; }
+    var d = r2(-at - s.net);
+    cmp.style.color = Math.abs(d) < 0.005 ? "var(--ok)" : "var(--danger)";
+    cmp.textContent = Math.abs(d) < 0.005 ? "Matches their total." : "Their total differs from yours by " + fmtMoney(Math.abs(d)) + ".";
+  }
+  ["#aw-rent", "#aw-air", "#aw-fast", "#aw-credit", "#aw-total"].forEach(function (id) { $(id).addEventListener("input", balWkUpdate); });
+  $("#aw-add").addEventListener("click", function () { addExtraRow(null).querySelector("input").focus(); });
+  function openBalWeek(w) {
+    balWkEdit = w.m; balWkCur = w;
+    $("#balWkTitle").textContent = fmtMD(w.m) + " \u2013 " + fmtMD(w.e);
+    $("#aw-rent").value = w.rent; $("#aw-air").value = w.air || ""; $("#aw-fast").value = w.fast || ""; $("#aw-credit").value = w.credit || "";
+    $("#aw-extra").innerHTML = ""; w.extras.forEach(addExtraRow);
+    $("#aw-totlab").textContent = "Total " + who() + " says you owe ($)";
+    $("#aw-total").value = w.aliTotal != null ? w.aliTotal : ""; $("#aw-note").value = w.note || ""; $("#balWkErr").textContent = "";
+    balWkUpdate(); $("#balWk").hidden = false; $("#balWk .sheet").scrollTop = 0;
+  }
+  function closeBalWeek() { $("#balWk").hidden = true; balWkEdit = null; balWkCur = null; }
+  $("#balWkClose").addEventListener("click", closeBalWeek);
+  $("#balWk").addEventListener("click", function (e) { if (e.target === this) closeBalWeek(); });
+  $("#balWkForm").addEventListener("submit", function (ev) {
+    ev.preventDefault();
+    var rent = numOf("#aw-rent"), air = numOf("#aw-air") || 0, fast = numOf("#aw-fast") || 0, credit = numOf("#aw-credit") || 0, extras = readExtras();
+    if (rent == null) rent = balSettings().rent;
+    if (rent < 0 || air < 0 || fast < 0 || credit < 0 || extras.some(function (x) { return x.a < 0; })) { $("#balWkErr").textContent = "Amounts cannot be negative. Use Credit for money in your favor."; return; }
+    persistBal({ id: "w" + balWkEdit, kind: "week", week: balWkEdit, rent: rent, air: r2(air), fast: r2(fast), extras: extras, credit: r2(credit), other: r2(credit - sumExtras(extras)), aliTotal: numOf("#aw-total"), note: $("#aw-note").value.trim() });
+    closeBalWeek(); renderBal(); toast("Week saved");
+  });
+  // ---- payment sheet ----
+  function balSetCalc() {
+    var s = $("#as-start").value, e = $("#as-end").value, E = $("#as-emp").value.trim() === "" ? null : parseFloat($("#as-emp").value);
+    var C = s && e ? balJobsIn(s, e) : { sum: 0, n: 0 }, adj = E != null && !isNaN(E) && s && e ? r2(E - C.sum) : 0;
+    var before = balLedger(balStEdit).total, after = r2(before + adj);
+    return { C: C, E: E, adj: adj, before: before, after: after };
+  }
+  function renderBalPrev() {
+    var c = balSetCalc(), p = $("#as-prev"); p.innerHTML = "";
+    if (c.E != null && !isNaN(c.E) && $("#as-start").value && $("#as-end").value) p.append(el("div", null, "EmpireCls " + fmtMoney(c.E) + " against " + fmtMoney(c.C.sum) + " already counted: " + sMoney(c.adj) + "."));
+    var o = owes(c.after);
+    p.append(el("div", null, "Before this payment: " + o + "."));
+  }
+  function suggestBalPay() {
+    var c = balSetCalc();
+    if (c.after > 0.004) { document.querySelector('input[name="asdir"][value="me"]').checked = true; $("#as-amt").value = c.after; }
+    else if (c.after < -0.004) { document.querySelector('input[name="asdir"][value="him"]').checked = true; $("#as-amt").value = -c.after; }
+    else $("#as-amt").value = "";
+  }
+  function openBalSet(s) {
+    balStEdit = s ? s.id : null;
+    $("#balStTitle").textContent = s ? "Edit payment" : "Payment";
+    $("#as-them").textContent = Who() + " paid me"; $("#as-me").textContent = "I paid " + who();
+    $("#as-date").value = s ? s.date : todayStr(); $("#as-start").value = s ? s.start || "" : ""; $("#as-end").value = s ? s.end || "" : "";
+    $("#as-emp").value = s && s.empire != null ? s.empire : ""; $("#as-note").value = s ? s.note || "" : "";
+    document.querySelector('input[name="asdir"][value="' + (s && s.paid < 0 ? "him" : "me") + '"]').checked = true;
+    $("#as-amt").value = s ? Math.abs(s.paid) : "";
+    $("#balStDel").hidden = !s; $("#balStErr").textContent = ""; renderBalPrev();
+    if (!s) suggestBalPay();
+    $("#balSt").hidden = false;
+  }
+  function closeBalSet() { $("#balSt").hidden = true; balStEdit = null; }
+  $("#al-settle").addEventListener("click", function () {
+    if (!balSettings().from) { toast("Save the settings first"); return; }
+    openBalSet(null);
+  });
+  $("#balStClose").addEventListener("click", closeBalSet);
+  $("#balSt").addEventListener("click", function (e) { if (e.target === this) closeBalSet(); });
+  ["#as-start", "#as-end", "#as-emp"].forEach(function (id) { $(id).addEventListener("input", function () { renderBalPrev(); if (!balStEdit) suggestBalPay(); }); });
+  $("#balStForm").addEventListener("submit", function (ev) {
+    ev.preventDefault();
+    var date = $("#as-date").value, amt = parseFloat($("#as-amt").value || "0"), him = document.querySelector('input[name="asdir"]:checked').value === "him", c = balSetCalc();
+    if (!date) { $("#balStErr").textContent = "Pick the day."; return; }
+    if (isNaN(amt) || amt < 0) { $("#balStErr").textContent = "Enter the amount paid, or leave it at 0."; return; }
+    if ($("#as-emp").value.trim() !== "" && (!$("#as-start").value || !$("#as-end").value)) { $("#balStErr").textContent = "Add the term dates so the app can compare with your jobs."; return; }
+    persistBal({ id: balStEdit || ("s" + Date.now().toString(36) + Math.random().toString(36).slice(2, 5)), kind: "set", date: date, start: $("#as-start").value, end: $("#as-end").value,
+      empire: c.E != null && !isNaN(c.E) ? c.E : null, adj: c.adj, paid: r2(him ? -amt : amt), note: $("#as-note").value.trim() });
+    closeBalSet(); renderBal(); toast("Payment saved");
+  });
+  $("#balStDel").addEventListener("click", function () {
+    var id = balStEdit, s = bal[id];
+    askDelete("Delete this payment?", s ? "Payment on " + fmtMD(s.date) : "This payment.", function () { deleteBal(id); closeBalSet(); renderBal(); toast("Payment deleted"); });
+  });
+  function balCsv(lines) {
+    if (!Object.keys(bal).length) return;
+    lines.push("", csvCell("Rental balance"), ["Kind", "Date", "Value 1", "Value 2", "Value 3", "Value 4", "Value 5", "Notes", "Other", "Total", "Extra charges", "Credit"].map(csvCell).join(","));
+    Object.keys(bal).sort().forEach(function (k) {
+      var d = bal[k];
+      if (d.kind === "settings") lines.push(["Setting", d.from || "", d.rent, "", "", "", "", d.owner || ""].map(csvCell).join(","));
+      else if (d.kind === "week") lines.push(["Week", d.week, d.rent == null ? "" : d.rent, d.air || 0, d.fast || 0, "", "", d.note || "", d.other || 0, d.aliTotal == null ? "" : d.aliTotal, JSON.stringify(extrasOf(d)), creditOf(d)].map(csvCell).join(","));
+      else if (d.kind === "set") lines.push(["Settlement", d.date, d.start || "", d.end || "", d.empire == null ? "" : d.empire, d.adj || 0, d.paid || 0, d.note || ""].map(csvCell).join(","));
+    });
+  }
+  function restoreBalRows(rows) {
+    var n = 0, ok = /^\d{4}-\d{2}-\d{2}$/, num = function (v) { v = (v || "").trim(); return v === "" || isNaN(parseFloat(v)) ? null : parseFloat(v); };
+    rows.forEach(function (r) {
+      var kind = (r[0] || "").trim(), a = normDate(r[1]), id;
+      if (kind === "Setting" && !bal.settings && ok.test(a)) { id = "settings"; bal[id] = { id: id, kind: "settings", from: a, rent: parseFloat(r[2]) || 0, owner: (r[7] || "").trim(), updated: Date.now() }; setBalPending(id, true); n++; }
+      else if (kind === "Week" && ok.test(a) && !bal["w" + a]) {
+        // r.length >= 16 is the short-lived per-line layout (other in column 16, no total)
+        var old = r.length >= 16; id = "w" + a;
+        var w = { id: id, kind: "week", week: a, rent: num(r[2]), air: parseFloat(r[3]) || 0, fast: parseFloat(r[4]) || 0, note: (r[7] || "").trim(), other: parseFloat(old ? r[15] : r[8]) || 0, aliTotal: old ? null : num(r[9]), updated: Date.now() };
+        if (!old && (r[10] || "").trim()) {
+          try { var x = JSON.parse(r[10]); if (Array.isArray(x)) { w.extras = x.map(function (i) { return { n: String(i.n || "Other"), a: Number(i.a) || 0 }; }); w.credit = num(r[11]) || 0; } } catch (e) {}
+        }
+        bal[id] = w; setBalPending(id, true); n++;
+      }
+      else if (kind === "Settlement" && ok.test(a)) {
+        var paid = parseFloat(r[6]) || 0, dup = Object.keys(bal).some(function (k) { return bal[k].kind === "set" && bal[k].date === a && bal[k].paid === paid && (bal[k].start || "") === normDate(r[2]); });
+        if (dup) return;
+        id = "s" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+        bal[id] = { id: id, kind: "set", date: a, start: normDate(r[2]), end: normDate(r[3]), empire: num(r[4]), adj: parseFloat(r[5]) || 0, paid: paid, note: (r[7] || "").trim(), updated: Date.now() };
+        setBalPending(id, true); n++;
+      }
+    });
+    if (n) { saveBal(); if (db) pushBal(); }
+    return n;
+  }
+  /*BAL-END*/
+
   // ---------- self-update (web address only; a Claude artifact updates itself) ----------
   // A Home Screen app can stay open for days, so each time it comes to the front it looks for a newer version.
-  var APP_VERSION = 10, updChecking = false;
+  var APP_VERSION = 11, updChecking = false;
   function checkUpdate() {
     if (window.claude || location.protocol !== "https:" || updChecking || document.visibilityState !== "visible") return;
     updChecking = true;
