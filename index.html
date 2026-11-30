@@ -770,7 +770,7 @@ select { background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w
         <button class="btn ghost" type="button" id="bk-csv">Spreadsheet only (CSV, no screenshots)</button>
       </div>
       <p class="hint" id="bk-msg" style="margin-top:10px"></p>
-      <p class="hint" style="margin-top:6px">App version F11. Updates keep your jobs and rates.</p>
+      <p class="hint" style="margin-top:6px">App version F12. Updates keep your jobs and rates.</p>
       <hr style="border:0;border-top:1px dashed var(--line);margin:18px 0">
       <p class="hint" style="margin-bottom:10px">Restore: pick a backup file you downloaded earlier (ZIP or CSV). Jobs already in the app are skipped, so nothing doubles up. A ZIP also brings back the proof screenshots.</p>
       <input type="file" id="bk-file" accept=".zip,.csv,application/zip,text/csv" hidden>
@@ -1285,10 +1285,17 @@ select { background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w
   }
   $("#f-flight").addEventListener("input", updateFlight);
   var formGen = 0;
-  // A job number ending in * and digits (e.g. 14943650*1) is an EmpireCls job.
+  // Only EmpireCls sends jobs with a job number (change here if another dispatcher starts using them).
+  var dispBeforeNum = null;
   function empireByNumber() {
-    if (!/\*\s*\d+$/.test($("#f-job").value.trim())) return false;
-    $("#f-disp").value = "EmpireCls"; return true;
+    var d = $("#f-disp");
+    if (!$("#f-job").value.trim()) {
+      // number erased again: put back what was there before it was filled in
+      if (dispBeforeNum !== null) { d.value = dispBeforeNum; dispBeforeNum = null; }
+      return false;
+    }
+    if (d.value !== "EmpireCls") { if (dispBeforeNum === null) dispBeforeNum = d.value; d.value = "EmpireCls"; }
+    return true;
   }
   function stopReading() {
     formGen++;
@@ -1297,6 +1304,7 @@ select { background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w
   }
   function resetForm() {
     stopReading();
+    dispBeforeNum = null;
     state.editing = null; state.milesEst = "";
     $("#jobForm").reset(); setVehicle("");
     document.querySelectorAll("#jobForm .filled").forEach(function (n) { n.classList.remove("filled"); });
@@ -1344,7 +1352,7 @@ select { background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w
     showView("new");
   }
   $("#cancelBtn").addEventListener("click", function () { resetForm(); showView("jobs"); window.scrollTo(0, 0); });
-  ["input", "change"].forEach(function (t) { $("#f-job").addEventListener(t, function () { empireByNumber(); }); });
+  $("#f-job").addEventListener("change", function () { empireByNumber(); });
 
   $("#jobForm").addEventListener("submit", function (ev) {
     ev.preventDefault();
@@ -3288,7 +3296,7 @@ select { background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w
 
   // ---------- self-update (web address only; a Claude artifact updates itself) ----------
   // A Home Screen app can stay open for days, so each time it comes to the front it looks for a newer version.
-  var APP_VERSION = 11, updChecking = false;
+  var APP_VERSION = 12, updChecking = false;
   function checkUpdate() {
     if (window.claude || location.protocol !== "https:" || updChecking || document.visibilityState !== "visible") return;
     updChecking = true;
