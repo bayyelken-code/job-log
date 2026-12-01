@@ -549,6 +549,10 @@ select { background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w
         </label>
       </div>
     </div>
+    <div class="card" style="margin-bottom:14px;display:grid;gap:8px">
+      <button class="btn primary" type="button" id="r-xlsx">Statement check (Excel)</button>
+      <p class="hint" id="r-xlsxnote" style="margin:0"></p>
+    </div>
     <div id="r-delays"></div>
     <div class="sum" id="r-sum"></div>
     <p class="hint" id="r-note" style="margin:-4px 0 8px"></p>
@@ -770,7 +774,7 @@ select { background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w
         <button class="btn ghost" type="button" id="bk-csv">Spreadsheet only (CSV, no screenshots)</button>
       </div>
       <p class="hint" id="bk-msg" style="margin-top:10px"></p>
-      <p class="hint" style="margin-top:6px">App version F12. Updates keep your jobs and rates.</p>
+      <p class="hint" style="margin-top:6px">App version F13. Updates keep your jobs and rates.</p>
       <hr style="border:0;border-top:1px dashed var(--line);margin:18px 0">
       <p class="hint" style="margin-bottom:10px">Restore: pick a backup file you downloaded earlier (ZIP or CSV). Jobs already in the app are skipped, so nothing doubles up. A ZIP also brings back the proof screenshots.</p>
       <input type="file" id="bk-file" accept=".zip,.csv,application/zip,text/csv" hidden>
@@ -2579,6 +2583,7 @@ select { background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w
       list.append(b);
     });
     $("#r-export").disabled = !dl || !jobs.length;
+    renderStmt();
   }
   $("#r-presets").addEventListener("click", function (e) {
     var b = e.target.closest(".pill"); if (!b) return;
@@ -2595,6 +2600,67 @@ select { background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w
     dl.save({ filename: "Chauffeur_Report_" + todayStr() + ".csv", data: buildCsv(reportJobs()) }).then(function () {
       toast("Report saved");
     }).catch(function (e) { if (e && e.code === "declined") return; toast("The report did not save"); });
+  });
+
+  // ---------- statement check: an Excel sheet to compare with the EmpireCls statement ----------
+  function stmtDisp() { return rep.disp || "EmpireCls"; }
+  function stmtJobs() {
+    var key = dispKey(stmtDisp());
+    return sortedJobs().filter(function (j) {
+      return dispKey(j.dispatcher) === key && !isFree(j) && (!rep.from || j.date >= rep.from) && (!rep.to || j.date <= rep.to);
+    }).sort(function (a, b) { var x = (a.date || "") + (a.start || ""), y = (b.date || "") + (b.start || ""); return x < y ? 1 : x > y ? -1 : 0; });
+  }
+  function renderStmt() {
+    var n = stmtJobs().length;
+    $("#r-xlsx").disabled = !dl || !n;
+    $("#r-xlsxnote").textContent = n + (n === 1 ? " " : " ") + stmtDisp() + (n === 1 ? " job" : " jobs") + " in the dates chosen above, newest first. No prices or notes are included.";
+  }
+  function xmlEsc(v) { return String(v).replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;"); }
+  function buildXlsx(jobs) {
+    var cols = [["Date", 12], ["Job #", 16], ["Job type", 22], ["Dispatcher", 13], ["Vehicle", 10], ["Start / pick-up", 14], ["End / drop-off", 14], ["Hours", 8], ["Pick-up location", 34], ["Drop-off location", 34], ["Stops", 28], ["Jobs assigned (hourly)", 30]];
+    var letters = "ABCDEFGHIJKL", rows = [], total = 0;
+    function cell(c, r, v, style) {
+      var ref = letters[c] + r;
+      if (typeof v === "number") return '<c r="' + ref + '" s="' + style + '"><v>' + v + '</v></c>';
+      return '<c r="' + ref + '" s="' + style + '" t="inlineStr"><is><t xml:space="preserve">' + xmlEsc(v == null ? "" : v) + '</t></is></c>';
+    }
+    rows.push('<row r="1">' + cols.map(function (c, i) { return cell(i, 1, c[0], 1); }).join("") + '</row>');
+    jobs.forEach(function (j, k) {
+      var r = k + 2, p = (j.date || "").split("-"), hrs = isCxl(j) ? null : hoursBetween(j.start, j.end);
+      var day = p.length === 3 ? Math.round((Date.UTC(+p[0], +p[1] - 1, +p[2]) - Date.UTC(1899, 11, 30)) / 86400000) : "";
+      if (hrs != null) total += hrs;
+      var vals = [day, j.jobNum || "", j.type + (j.roundTrip ? ", round trip" : "") + (isCxl(j) ? " (cancelled, billable)" : ""), j.dispatcher || "", j.vehicle || "",
+        j.start ? fmtTime(j.start) : "", j.end ? fmtTime(j.end) : "", hrs == null ? "" : hrs, j.pickup || "", j.dropoff || "", (j.stops || []).join("; "),
+        (j.assigned || []).map(function (a, i) { var t = (j.assignedStart || [])[i]; return a + (t ? " (" + fmtTime(t) + ")" : ""); }).join("; ")];
+      rows.push('<row r="' + r + '">' + vals.map(function (v, i) { return cell(i, r, v, i === 0 ? 2 : i === 7 ? 3 : 4); }).join("") + '</row>');
+    });
+    var last = jobs.length + 1, t = last + 1;
+    rows.push('<row r="' + t + '">' + cell(0, t, "Total", 1) + cell(1, t, jobs.length + (jobs.length === 1 ? " job" : " jobs"), 1) +
+      '<c r="H' + t + '" s="5"><f>SUM(H2:H' + last + ')</f><v>' + Math.round(total * 100) / 100 + '</v></c></row>');
+    var NS = "http://schemas.openxmlformats.org/", head = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>';
+    var files = [
+      ["[Content_Types].xml", '<Types xmlns="' + NS + 'package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/></Types>'],
+      ["_rels/.rels", '<Relationships xmlns="' + NS + 'package/2006/relationships"><Relationship Id="rId1" Type="' + NS + 'officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>'],
+      ["xl/workbook.xml", '<workbook xmlns="' + NS + 'spreadsheetml/2006/main" xmlns:r="' + NS + 'officeDocument/2006/relationships"><sheets><sheet name="Jobs" sheetId="1" r:id="rId1"/></sheets><definedNames><definedName name="_xlnm.Print_Titles" localSheetId="0">Jobs!$1:$1</definedName></definedNames></workbook>'],
+      ["xl/_rels/workbook.xml.rels", '<Relationships xmlns="' + NS + 'package/2006/relationships"><Relationship Id="rId1" Type="' + NS + 'officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="' + NS + 'officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>'],
+      ["xl/styles.xml", '<styleSheet xmlns="' + NS + 'spreadsheetml/2006/main"><numFmts count="1"><numFmt numFmtId="164" formatCode="mm/dd/yyyy"/></numFmts><fonts count="2"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><name val="Calibri"/></font></fonts><fills count="3"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FFE3ECE7"/></patternFill></fill></fills><borders count="2"><border/><border><left style="thin"><color rgb="FFBFBFBF"/></left><right style="thin"><color rgb="FFBFBFBF"/></right><top style="thin"><color rgb="FFBFBFBF"/></top><bottom style="thin"><color rgb="FFBFBFBF"/></bottom></border></borders><cellStyleXfs count="1"><xf/></cellStyleXfs><cellXfs count="6"><xf/>' +
+        '<xf fontId="1" fillId="2" borderId="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment vertical="top" wrapText="1"/></xf>' +
+        '<xf numFmtId="164" borderId="1" applyNumberFormat="1" applyBorder="1" applyAlignment="1"><alignment horizontal="left" vertical="top"/></xf>' +
+        '<xf numFmtId="2" borderId="1" applyNumberFormat="1" applyBorder="1" applyAlignment="1"><alignment vertical="top"/></xf>' +
+        '<xf borderId="1" applyBorder="1" applyAlignment="1"><alignment vertical="top" wrapText="1"/></xf>' +
+        '<xf numFmtId="2" fontId="1" borderId="1" applyNumberFormat="1" applyFont="1" applyBorder="1"/></cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>'],
+      ["xl/worksheets/sheet1.xml", '<worksheet xmlns="' + NS + 'spreadsheetml/2006/main"><sheetPr><pageSetUpPr fitToPage="1"/></sheetPr><sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews><cols>' +
+        cols.map(function (c, i) { return '<col min="' + (i + 1) + '" max="' + (i + 1) + '" width="' + c[1] + '" customWidth="1"/>'; }).join("") +
+        '</cols><sheetData>' + rows.join("") + '</sheetData><autoFilter ref="A1:L' + last + '"/><pageMargins left="0.3" right="0.3" top="0.5" bottom="0.5" header="0.2" footer="0.2"/><pageSetup orientation="landscape" fitToWidth="1" fitToHeight="0"/></worksheet>']
+    ];
+    var enc = new TextEncoder(), zip = zipStore(files.map(function (f) { return { name: f[0], data: enc.encode(head + f[1]) }; }));
+    return new Blob([zip], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" });
+  }
+  $("#r-xlsx").addEventListener("click", function () {
+    var jobs = stmtJobs();
+    if (!dl || !jobs.length) return;
+    var name = stmtDisp().replace(/[^\w]+/g, "_") + "_jobs_" + jobs[jobs.length - 1].date + "_to_" + jobs[0].date + ".xlsx";
+    dl.save({ filename: name, data: buildXlsx(jobs) }).then(function () { toast("Excel file saved"); }).catch(function (e) { if (e && e.code === "declined") return; toast("The file did not save"); });
   });
 
   // ---------- proof screenshots ----------
@@ -3296,7 +3362,7 @@ select { background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w
 
   // ---------- self-update (web address only; a Claude artifact updates itself) ----------
   // A Home Screen app can stay open for days, so each time it comes to the front it looks for a newer version.
-  var APP_VERSION = 12, updChecking = false;
+  var APP_VERSION = 13, updChecking = false;
   function checkUpdate() {
     if (window.claude || location.protocol !== "https:" || updChecking || document.visibilityState !== "visible") return;
     updChecking = true;
