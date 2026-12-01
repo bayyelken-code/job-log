@@ -520,6 +520,7 @@ select { background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w
       <button class="grow" type="button" id="r-gobackup"><div class="gl"><b>Backup and restore</b><small id="r-bklast">Last file backup: never</small></div><span class="gv">&rsaquo;</span></button>
     </div>
     <div class="group" style="margin-bottom:14px">
+      <button class="grow" type="button" id="r-gopay"><div class="gl"><b>EmpireCls pay</b><small>Expected amounts, and enter what was paid</small></div><span class="gv">&rsaquo;</span></button>
       <button class="grow" type="button" id="r-gocalc"><div class="gl"><b>Price calculator</b><small>Work out a price for an offer</small></div><span class="gv">&rsaquo;</span></button>
       <button class="grow" type="button" id="r-gorates"><div class="gl"><b>Rate stats</b><small>What your jobs paid per hour and per mile</small></div><span class="gv">&rsaquo;</span></button>
     </div>
@@ -594,6 +595,11 @@ select { background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w
     </div>
   </section>
 <!--BAL-END-->
+
+  <section class="view" id="v-pay" hidden>
+    <button class="btn small ghost" type="button" id="pay-back" style="padding-left:0;margin-bottom:6px">&lsaquo; Report</button>
+    <div id="payBody"></div>
+  </section>
 
   <section class="view" id="v-rates" hidden>
     <button class="btn small ghost" type="button" id="rt-back" style="padding-left:0;margin-bottom:6px">&lsaquo; Report</button>
@@ -774,7 +780,7 @@ select { background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w
         <button class="btn ghost" type="button" id="bk-csv">Spreadsheet only (CSV, no screenshots)</button>
       </div>
       <p class="hint" id="bk-msg" style="margin-top:10px"></p>
-      <p class="hint" style="margin-top:6px">App version F13. Updates keep your jobs and rates.</p>
+      <p class="hint" style="margin-top:6px">App version F14. Updates keep your jobs and rates.</p>
       <hr style="border:0;border-top:1px dashed var(--line);margin:18px 0">
       <p class="hint" style="margin-bottom:10px">Restore: pick a backup file you downloaded earlier (ZIP or CSV). Jobs already in the app are skipped, so nothing doubles up. A ZIP also brings back the proof screenshots.</p>
       <input type="file" id="bk-file" accept=".zip,.csv,application/zip,text/csv" hidden>
@@ -1038,7 +1044,7 @@ select { background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w
     if (state.disp) state.disp = canon[dispKey(state.disp)] || state.disp;
     if (typeof rep !== "undefined" && rep && rep.disp) rep.disp = canon[dispKey(rep.disp)] || rep.disp;
   }
-  function saveLocal() { canonDispatchers(); lsSet("cjl.jobs", state.jobs); }
+  function saveLocal() { payCache = null; canonDispatchers(); lsSet("cjl.jobs", state.jobs); }
   function getPending() { return lsGet("cjl.pending", []); }
   function setPending(id, on) {
     var p = getPending().filter(function (x) { return x !== id; });
@@ -1109,15 +1115,16 @@ select { background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w
   // ---------- views ----------
   function showView(v) {
     state.view = v;
-    ["new", "jobs", "rides", "report", "rates", "calc", "backup", "bal"].forEach(function (n) { $("#v-" + n).hidden = n !== v; });
-    var tab = v === "backup" || v === "rates" || v === "calc" || v === "bal" ? "report" : v;
+    ["new", "jobs", "rides", "report", "rates", "pay", "calc", "backup", "bal"].forEach(function (n) { $("#v-" + n).hidden = n !== v; });
+    var tab = v === "backup" || v === "rates" || v === "pay" || v === "calc" || v === "bal" ? "report" : v;
     document.querySelectorAll("nav.tabs button").forEach(function (b) {
       if (b.dataset.v === tab) b.setAttribute("aria-current", "page"); else b.removeAttribute("aria-current");
     });
-    $("#screenTitle").textContent = { jobs: "Jobs", "new": state.editing ? "Edit Job" : "New Job", rides: "Earnings", report: "Report", rates: "Rate Stats", calc: "Price Calculator", backup: "Backup" }[v] || "Job Log";
+    $("#screenTitle").textContent = { jobs: "Jobs", "new": state.editing ? "Edit Job" : "New Job", rides: "Earnings", report: "Report", rates: "Rate Stats", pay: "EmpireCls Pay", calc: "Price Calculator", backup: "Backup" }[v] || "Job Log";
     if (v === "rides") renderRides();
     if (v === "bal") { $("#screenTitle").textContent = "Rental Balance"; renderBal(); }
     if (v === "rates") { renderRates(); renderQuote(); }
+    if (v === "pay") renderPay();
     if (v === "calc") { if (!$("#c-date").value) resetCalc(); else renderCalc(); }
     if (v === "jobs") renderList();
     if (v === "report") renderReport();
@@ -1414,6 +1421,10 @@ select { background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w
       notes: $("#f-notes").value.trim(),
       updated: Date.now()
     };
+    var old = state.editing ? state.jobs[state.editing] : null;
+    job.tip = old && job.paid && old.tip != null && job.received != null && old.tip <= job.received ? old.tip : null;
+    job.expected = old && old.expected != null ? old.expected : null;
+    if (old && job.expected == null && !old.paid && old.price == null && (job.paid || job.price != null) && isEmpire(job)) { var ex = expectedPay(job); if (ex.v != null) job.expected = ex.v; }
     var wasEdit = !!state.editing;
     persist(job);
     resetForm();
@@ -1485,6 +1496,7 @@ select { background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w
     if (state.view === "rides") renderRides();
     if (state.view === "bal") renderBal();
     if (state.view === "rates") { renderRates(); renderQuote(); }
+    if (state.view === "pay" && !payTermOpen) renderPay();
     updateBackupViews();
   }
   function fill(dlEl, arr) { dlEl.innerHTML = ""; arr.forEach(function (x) { var o = el("option"); o.value = x; dlEl.append(o); }); }
@@ -1648,7 +1660,11 @@ select { background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w
   function cardPay(j) {
     if (isFree(j)) return "No charge";
     if (j.paid) return recvOf(j) ? "Paid " + fmtMoney(recvOf(j)) : "Paid";
-    if (j.price == null) return j.status === "cxl_bill" ? "TBD" : "Pending";
+    if (j.price == null) {
+      var e = isEmpire(j) ? expectedPay(j) : {};
+      if (e.v != null) return "≈ " + fmtMoney(e.v) + " est.";
+      return j.status === "cxl_bill" ? "TBD" : "Pending";
+    }
     return fmtMoney(j.price) + " due";
   }
   function goBtn(label, url) {
@@ -1678,7 +1694,7 @@ select { background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w
     if (isLate(j)) tw.append(el("div", "jnote late", "Delayed " + fmtDelay(j.delay) + (j.reported ? "" : ", not reported")));
     else if (cxl) tw.append(el("div", "jnote", isFree(j) ? "Cancelled, no charge" : "Cancelled, billable"));
     var pay = el("div", "jpay");
-    pay.append(el("span", "jprice" + (isFree(j) ? " mute" : j.paid ? " ok" : ""), cardPay(j)));
+    pay.append(el("span", "jprice" + (isFree(j) || (!j.paid && j.price == null) ? " mute" : j.paid ? " ok" : ""), cardPay(j)));
     if (!isFree(j)) {
       var tk = el("button", "tick" + (j.paid ? " on" : "")); tk.type = "button";
       tk.setAttribute("aria-label", j.paid ? "Paid. Tap to mark pending" : "Mark as paid");
@@ -1738,7 +1754,7 @@ select { background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w
     var j = state.jobs[id]; if (!j) return;
     closeJob();
     var prev = Object.assign({}, j), undo = function () { persist(Object.assign({}, prev, { updated: Date.now() })); };
-    if (j.paid) { persist(Object.assign({}, j, { paid: false, received: null, paidDate: "", updated: Date.now() })); toast("Marked pending", undo); }
+    if (j.paid) { persist(Object.assign({}, j, { paid: false, received: null, tip: null, paidDate: "", updated: Date.now() })); toast("Marked pending", undo); }
     else if (j.price != null) { persist(Object.assign({}, j, { paid: true, received: j.price, paidDate: todayStr(), updated: Date.now() })); toast("Marked paid " + fmtMoney(j.price), undo); }
     else {
       loadIntoForm(j);
@@ -2169,7 +2185,7 @@ select { background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w
     head.push("Drop-off Location");
     for (var a = 1; a <= maxAssigned; a++) head.push("Assigned Job " + a);
     for (var a2 = 1; a2 <= maxAssigned; a2++) head.push("Assigned Start " + a2);
-    head.push("POB Time", "Delay (min)", "Delay Reason", "Delay Reported", "Delay Reported On", "Miles", "Miles Estimated", "Price ($)", "Payment Status", "Amount Received ($)", "Date Received", "Notes", "Flight", "Round Trip", "Status", "Cancelled On", "Cancelled Time", "Cancelled By", "En Route Since", "Cancellation Note", "Proof Files", "Job Source");
+    head.push("POB Time", "Delay (min)", "Delay Reason", "Delay Reported", "Delay Reported On", "Miles", "Miles Estimated", "Price ($)", "Payment Status", "Amount Received ($)", "Date Received", "Notes", "Flight", "Round Trip", "Status", "Cancelled On", "Cancelled Time", "Cancelled By", "En Route Since", "Cancellation Note", "Proof Files", "Job Source", "Tip ($)", "Expected Pay ($)");
     var lines = [head.map(csvCell).join(",")];
     jobs.forEach(function (j) {
       var h = j.type === "Hourly" && !isCxl(j) ? hoursBetween(j.start, j.end) : null;
@@ -2180,7 +2196,7 @@ select { background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w
       for (var m2 = 0; m2 < maxAssigned; m2++) r.push((j.assigned || [])[m2] && (j.assignedStart || [])[m2] ? fmtTime(j.assignedStart[m2]) : "");
       r.push(j.type === "Transfer" && j.pob ? fmtTime(j.pob) : "", j.type === "Transfer" && j.delay > 0 ? j.delay : "", j.type === "Transfer" && j.delay > 0 ? j.delayWhy || "" : "", j.reported ? "Yes" : "", j.reported ? j.reportedOn || "" : "", j.miles == null ? "" : j.miles, j.miles != null && j.milesEst ? "Yes" : "", j.price == null ? "" : j.price, isFree(j) ? "No charge" : j.paid ? "Paid" : "Pending", j.paid && j.received != null ? j.received : "", j.paid ? (j.paidDate || "") : "", j.notes, j.flight || "", j.roundTrip ? "Yes" : "",
         STATUS_TXT[j.status] || STATUS_TXT.done, j.cxlDate || "", j.cxlTime ? fmtTime(j.cxlTime) : "", j.cxlBy || "", j.enRoute ? fmtTime(j.enRoute) : "", j.cxlNote || "",
-        (j.proofs || []).length ? (names ? j.proofs.map(function (p) { return names[p.id] || ""; }).filter(Boolean).join("; ") : j.proofs.length + " on file") : "", j.source || "");
+        (j.proofs || []).length ? (names ? j.proofs.map(function (p) { return names[p.id] || ""; }).filter(Boolean).join("; ") : j.proofs.length + " on file") : "", j.source || "", j.paid && j.tip != null ? j.tip : "", j.expected != null ? j.expected : "");
       lines.push(r.map(csvCell).join(","));
     });
     if (withRides && typeof sortedRides === "function") {
@@ -2350,7 +2366,7 @@ select { background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w
     var ix = { job: col("job #"), disp: col("dispatcher"), veh: col("vehicle requested"), st: col("start time"), en: col("end time"),
       pu: col("pick-up location"), dr: col("drop-off location"), price: col("price ($)"), notes: col("notes"), fl: col("flight"), rt: col("round trip"),
       pay: col("payment status"), recv: col("amount received ($)"), pdate: col("date received"), miles: col("miles"), mest: col("miles estimated"), dly: col("delay (min)"), dwhy: col("delay reason"), pob: col("pob time"), rep: col("delay reported"), repon: col("delay reported on"),
-      stat: col("status"), cxd: col("cancelled on"), cxt: col("cancelled time"), cxb: col("cancelled by"), enr: col("en route since"), cxn: col("cancellation note"), pf: col("proof files"), src: col("job source") };
+      stat: col("status"), cxd: col("cancelled on"), cxt: col("cancelled time"), cxb: col("cancelled by"), enr: col("en route since"), cxn: col("cancellation note"), pf: col("proof files"), src: col("job source"), tip: col("tip ($)"), exp: col("expected pay ($)") };
     var stopCols = [], asgCols = [], asgTimeCols = [];
     head.forEach(function (h, i) { if (/^stop \d+$/.test(h)) stopCols.push(i); if (/^assigned job \d+$/.test(h)) asgCols.push(i); if (/^assigned start \d+$/.test(h)) asgTimeCols.push(i); });
     var have = {};
@@ -2384,6 +2400,8 @@ select { background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w
         paid: paid, received: paid && rv != null && !isNaN(rv) ? rv : null, paidDate: paid ? normDate(g(ix.pdate)) : "",
         notes: g(ix.notes), source: g(ix.src) === "Direct" || g(ix.src) === "Affiliate" ? g(ix.src) : "", flight: g(ix.fl).toUpperCase(), roundTrip: type === "Transfer" && g(ix.rt).toLowerCase() === "yes", updated: Date.now()
       };
+      var tp = g(ix.tip) === "" ? NaN : Number(g(ix.tip)), xp = g(ix.exp) === "" ? NaN : Number(g(ix.exp));
+      job.tip = paid && !isNaN(tp) ? tp : null; job.expected = isNaN(xp) ? null : xp;
       var k = jobKey(job);
       if (have[k]) { skipped++; return; }
       have[k] = 1; state.jobs[job.id] = job; setPending(job.id, true); added++;
@@ -2601,6 +2619,182 @@ select { background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w
       toast("Report saved");
     }).catch(function (e) { if (e && e.code === "declined") return; toast("The report did not save"); });
   });
+
+  // ---------- EmpireCls pay: expected amounts, learned from what was actually paid ----------
+  var payTermOpen = null, payCache = null;
+  function isEmpire(j) { return dispKey(j.dispatcher).replace(/\s/g, "") === "empirecls"; }
+  function cents(n) { return Math.round(n * 100) / 100; }
+  function payData() {
+    if (payCache) return payCache;
+    var list = [];
+    Object.keys(state.jobs).forEach(function (id) {
+      var j = state.jobs[id];
+      if (!isEmpire(j) || isFree(j)) return;
+      var total = j.paid && j.received != null ? j.received : j.price;
+      if (!(total > 0)) return;
+      var tip = Math.min(j.tip || 0, total);
+      list.push({ id: j.id, kind: isCxl(j) ? "cxl" : j.type, veh: j.vehicle || "", base: total - tip, tip: tip,
+        miles: j.type === "Transfer" && j.miles > 0 ? j.miles : null, hours: j.type === "Hourly" && !isCxl(j) ? hoursBetween(j.start, j.end) : null });
+    });
+    return (payCache = list);
+  }
+  // Returns {v, lo, hi, n, how} from your own paid jobs, or {why} when there is nothing to go on. Never uses made-up rates.
+  function expectedPay(j) {
+    var data = payData().filter(function (d) { return d.id !== j.id; });
+    var kind = isCxl(j) ? "cxl" : j.type, hrs = kind === "Hourly" ? hoursBetween(j.start, j.end) : null;
+    if (kind === "Hourly" && !(hrs > 0)) return { why: "Add the end time to estimate" };
+    var all = data.filter(function (d) { return d.kind === kind && (kind !== "Hourly" || d.hours > 0); });
+    if (!all.length) return { why: "No paid " + (kind === "cxl" ? "cancellation" : kind.toLowerCase() + " job") + " to learn from yet" };
+    var same = all.filter(function (d) { return d.veh === (j.vehicle || ""); }), pool = same.length ? same : all;
+    var how = same.length ? "" : "other vehicle";
+    var sum = function (a, f) { return a.reduce(function (t, d) { return t + f(d); }, 0); };
+    var v, lo, hi, n = pool.length;
+    var mean = function (a) { v = sum(a, function (d) { return d.base; }) / a.length; lo = Math.min.apply(null, a.map(function (d) { return d.base; })); hi = Math.max.apply(null, a.map(function (d) { return d.base; })); };
+    if (kind === "Hourly") {
+      var rates = pool.map(function (d) { return d.base / d.hours; });
+      v = hrs * sum(pool, function (d) { return d.base; }) / sum(pool, function (d) { return d.hours; });
+      lo = hrs * Math.min.apply(null, rates); hi = hrs * Math.max.apply(null, rates);
+    } else if (kind === "Transfer" && j.miles > 0 && pool.some(function (d) { return d.miles; })) {
+      var m = pool.filter(function (d) { return d.miles; }), x = j.miles; n = m.length;
+      var mx = sum(m, function (d) { return d.miles; }) / n, my = sum(m, function (d) { return d.base; }) / n;
+      var sxx = sum(m, function (d) { return (d.miles - mx) * (d.miles - mx); });
+      var b = sxx > 25 ? sum(m, function (d) { return (d.miles - mx) * (d.base - my); }) / sxx : 0, a = my - b * mx;
+      if (n >= 3 && b > 0 && a >= 0) {
+        // enough transfers: a starting amount plus so much per mile
+        var off = m.map(function (d) { return d.base - (a + b * d.miles); });
+        v = a + b * x; lo = v + Math.min.apply(null, off); hi = v + Math.max.apply(null, off);
+      } else {
+        var near = m.slice().sort(function (p, q) { return Math.abs(p.miles - x) - Math.abs(q.miles - x); }).slice(0, 3);
+        var far = m.reduce(function (p, q) { return q.miles > p.miles ? q : p; });
+        mean(near);
+        if (x > far.miles * 1.25) { v = far.base / far.miles * x; lo = Math.min(lo, v); hi = Math.max(hi, v); how = (how ? how + ", " : "") + "longer than any paid so far"; }
+        else {
+          var w = near.map(function (d) { return 1 / (1 + Math.abs(d.miles - x) / 5); });
+          v = near.reduce(function (t, d, i) { return t + d.base * w[i]; }, 0) / w.reduce(function (t, k) { return t + k; }, 0);
+        }
+      }
+    } else {
+      mean(pool);
+      if (kind === "Transfer") how = (how ? how + ", " : "") + "average transfer, no miles";
+    }
+    var tip = data.length ? sum(data, function (d) { return d.tip; }) / data.length : 0;
+    return { v: Math.round(v + tip), lo: Math.round(Math.max(0, lo) + tip), hi: Math.round(hi + tip), n: n, how: how };
+  }
+  function termKey(d) { return d.slice(0, 7) + (d.slice(8) <= "15" ? "-1" : "-2"); }
+  function termName(k) {
+    var y = +k.slice(0, 4), m = +k.slice(5, 7), mon = new Date(y, m - 1, 1).toLocaleDateString(undefined, { month: "short" });
+    return mon + (k.slice(8) === "1" ? " 1 – 15" : " 16 – " + new Date(y, m, 0).getDate()) + ", " + y;
+  }
+  function empireJobs() { return sortedJobs().filter(function (j) { return isEmpire(j) && !isFree(j) && j.date; }); }
+  function jobLabel(j) { return fmtDay(j.date) + (j.jobNum ? " · #" + j.jobNum : ""); }
+  function jobSub(j) { return (isCxl(j) ? "Cancelled, billable" : j.type) + (j.vehicle ? " · " + j.vehicle : "") + (j.type === "Hourly" && !isCxl(j) && hoursBetween(j.start, j.end) != null ? " · " + hoursBetween(j.start, j.end) + " h" : "") + (j.type === "Transfer" && j.miles > 0 ? " · " + j.miles + " mi" : ""); }
+  function performed(j) { return j.date <= todayStr() && !isOpen(j); }
+  function payRow(j) {
+    var value, small = "", sub = jobSub(j);
+    if (j.paid) { value = fmtMoney(recvOf(j)); small = j.expected != null ? "expected ≈ " + fmtMoney(j.expected) : "paid"; }
+    else if (j.price != null) { value = fmtMoney(j.price); small = "entered, not paid"; }
+    else {
+      var e = expectedPay(j);
+      if (e.v == null) { value = "—"; sub += " · " + e.why; }
+      else {
+        value = "≈ " + fmtMoney(e.v); small = e.hi - e.lo >= 2 ? fmtMoney(e.lo) + " – " + fmtMoney(e.hi) : "";
+        sub += " · from " + e.n + (e.n === 1 ? " job" : " jobs") + (e.how ? ", " + e.how : "") + (performed(j) ? "" : " · not done yet");
+      }
+    }
+    var r = grow(jobLabel(j), sub, value, small, function () { openJob(j.id); });
+    var s = r.querySelector(".gv small"); if (s) s.style.color = "var(--muted)";
+    return r;
+  }
+  function renderPay() {
+    var body = $("#payBody"), jobs = empireJobs(); body.innerHTML = "";
+    if (payTermOpen) { renderPayForm(body, jobs.filter(function (j) { return termKey(j.date) === payTermOpen; })); return; }
+    var waiting = 0, nW = 0, unknown = 0, expE = 0, expR = 0, nX = 0;
+    jobs.forEach(function (j) {
+      if (j.paid) { if (j.expected != null) { nX++; expE += j.expected; expR += recvOf(j); } return; }
+      if (!performed(j)) return;
+      var v = j.price != null ? j.price : expectedPay(j).v;
+      if (v == null) unknown++; else { waiting += v; nW++; }
+    });
+    var hero = el("div", "hero"); hero.style.marginTop = "6px";
+    hero.append(el("div", "hl", "Still expected from EmpireCls"), el("div", "hv", (nW ? "≈ " : "") + fmtMoney(waiting)),
+      el("div", "hs", nW + (nW === 1 ? " unpaid job" : " unpaid jobs") + (unknown ? " · " + unknown + " more cannot be estimated yet" : "")));
+    body.append(hero);
+    var learned = payData().length;
+    var note = "An estimate from " + learned + (learned === 1 ? " paid job" : " paid jobs") + ". Expect it to be off, more so while there are few, and because of tips. It is never counted as money received.";
+    if (nX) note = "On " + nX + (nX === 1 ? " paid job" : " paid jobs") + " the app expected " + fmtMoney(expE) + " and you received " + fmtMoney(expR) + (expR ? " (" + Math.round(Math.abs(expE - expR) / expR * 100) + "% apart)" : "") + ". " + note;
+    var p = el("p", "hint", note); p.style.margin = "10px 4px 4px"; body.append(p);
+    if (!jobs.length) { body.append(el("p", "hint", "No EmpireCls jobs yet.")); return; }
+    var terms = {}, order = [];
+    jobs.forEach(function (j) { var k = termKey(j.date); if (!terms[k]) { terms[k] = []; order.push(k); } terms[k].push(j); });
+    order.forEach(function (k) {
+      var list = terms[k], got = 0, exp = 0, miss = 0;
+      list.forEach(function (j) {
+        if (j.paid) { got += recvOf(j); return; }
+        var v = j.price != null ? j.price : expectedPay(j).v;
+        if (v == null) miss++; else exp += v;
+      });
+      var head = el("div", "ghead"), btn = el("button", "btn small", "Enter payment"); btn.type = "button";
+      btn.addEventListener("click", function () { payTermOpen = k; renderPay(); window.scrollTo(0, 0); });
+      head.append(el("div", "cap", termName(k)), btn); body.append(head);
+      var g = el("div", "group");
+      list.forEach(function (j) { g.append(payRow(j)); });
+      var total = grow("Term total", (got ? "Received " + fmtMoney(got) : "Nothing received yet") + (miss ? " · " + miss + " without an estimate" : ""), exp ? "≈ " + fmtMoney(got + exp) : fmtMoney(got));
+      total.classList.add("key"); g.append(total); body.append(g);
+    });
+  }
+  function renderPayForm(body, jobs) {
+    var back = el("p", "hint", "Type what the statement paid for each job. Leave a job empty to skip it. If the statement shows one figure with the tip inside, put it all in Pay."); back.style.margin = "0 4px 12px";
+    body.append(el("div", "cap", termName(payTermOpen)), back);
+    var rows = [];
+    jobs.forEach(function (j) {
+      var card = el("div", "card"); card.style.cssText = "margin-bottom:12px;display:grid;gap:10px";
+      var e = j.paid || j.price != null ? null : expectedPay(j);
+      var title = el("div"); title.append(el("b", null, jobLabel(j)), el("div", "hint", jobSub(j) + (e && e.v != null ? " · expected ≈ " + fmtMoney(e.v) : "")));
+      var pair = el("div", "row");
+      var field = function (label, value, ph) {
+        var l = el("label", "f", label), i = el("input"); i.type = "number"; i.step = "0.01"; i.min = "0"; i.inputMode = "decimal"; i.value = value; i.placeholder = ph;
+        l.append(i); pair.append(l); return i;
+      };
+      var pay = field("Pay ($)", j.paid ? cents(recvOf(j) - (j.tip || 0)) : "", j.price != null ? String(j.price) : "From statement");
+      var tip = field("Tip, if shown ($)", j.paid && j.tip ? j.tip : "", "Optional");
+      card.append(title, pair); body.append(card);
+      rows.push({ j: j, pay: pay, tip: tip, was: pay.value + "|" + tip.value });
+    });
+    var dl0 = el("label", "f", "Date received"), when = el("input"); when.type = "date"; when.value = todayStr(); dl0.append(when);
+    var err = el("p", "err"), acts = el("div", "actions"), save = el("button", "btn primary", "Save payment"), cancel = el("button", "btn ghost", "Cancel");
+    save.type = cancel.type = "button"; err.setAttribute("role", "alert"); acts.append(save, cancel);
+    var foot = el("div", "card"); foot.style.cssText = "display:grid;gap:12px"; foot.append(dl0, err, acts); body.append(foot);
+    cancel.addEventListener("click", function () { payTermOpen = null; renderPay(); window.scrollTo(0, 0); });
+    save.addEventListener("click", function () {
+      var changes = [], bad = "";
+      rows.forEach(function (r) {
+        var p = r.pay.value.trim(), t = r.tip.value.trim();
+        if (r.pay.validity.badInput || r.tip.validity.badInput || Number(p) < 0 || Number(t) < 0) bad = "Check the amount for " + jobLabel(r.j) + ".";
+        else if (p === "" && t !== "") bad = "Enter the pay for " + jobLabel(r.j) + " as well as the tip.";
+        else if (p === "" && r.j.paid) { if (r.was !== p + "|" + t) bad = "To undo a payment, open the job and tap Mark pending."; }
+        else if (p !== "" && r.was !== p + "|" + t) changes.push({ j: r.j, total: cents(Number(p) + Number(t || 0)), tip: t === "" ? null : cents(Number(t)) });
+      });
+      if (bad) { err.textContent = bad; return; }
+      if (!changes.length) { err.textContent = "Enter at least one amount."; return; }
+      var prev = changes.map(function (c) { return Object.assign({}, c.j); });
+      // work out what was expected before any of these amounts are learned from
+      var next = changes.map(function (c) {
+        var j = c.j, expected = j.expected != null ? j.expected : null;
+        if (!j.paid && j.price == null) { var e = expectedPay(j); if (e.v != null) expected = e.v; }
+        var price = j.price == null || (j.paid && j.price === j.received) ? c.total : j.price;
+        return Object.assign({}, j, { paid: true, received: c.total, tip: c.tip, price: price, expected: expected, paidDate: j.paid && j.paidDate ? j.paidDate : (when.value || todayStr()), updated: Date.now() });
+      });
+      var put = function (list) {
+        list.forEach(function (j) { state.jobs[j.id] = j; setPending(j.id, true); });
+        saveLocal(); refreshLists(); if (db) pushPending();
+      };
+      var sum = changes.reduce(function (a, c) { return a + c.total; }, 0);
+      payTermOpen = null; put(next); renderPay(); window.scrollTo(0, 0);
+      toast("Saved " + fmtMoney(sum) + " for " + next.length + (next.length === 1 ? " job" : " jobs"), function () { put(prev.map(function (j) { return Object.assign({}, j, { updated: Date.now() }); })); });
+    });
+  }
+  $("#r-gopay").addEventListener("click", function () { payTermOpen = null; showView("pay"); });
+  $("#pay-back").addEventListener("click", function () { payTermOpen = null; showView("report"); });
 
   // ---------- statement check: an Excel sheet to compare with the EmpireCls statement ----------
   function stmtDisp() { return rep.disp || "EmpireCls"; }
@@ -3362,7 +3556,7 @@ select { background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w
 
   // ---------- self-update (web address only; a Claude artifact updates itself) ----------
   // A Home Screen app can stay open for days, so each time it comes to the front it looks for a newer version.
-  var APP_VERSION = 13, updChecking = false;
+  var APP_VERSION = 14, updChecking = false;
   function checkUpdate() {
     if (window.claude || location.protocol !== "https:" || updChecking || document.visibilityState !== "visible") return;
     updChecking = true;
