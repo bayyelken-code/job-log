@@ -2817,7 +2817,7 @@ select { background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w
   }
   // One completed job as plain text: date, job number, vehicle and times (hours for hourly jobs). No places, distance or prices.
   function jobBlock(j) {
-    var l = [fmtDay(j.date) + (j.jobNum ? " | Job " + j.jobNum : "") + " | " + j.type];
+    var l = [fmtDay(j.date) + (j.jobNum ? " | Job " + j.jobNum : ""), "Job type: " + j.type];
     if (j.vehicle) l.push("Vehicle: " + j.vehicle);
     if (j.type === "Hourly") {
       l.push("Start: " + (j.start ? fmtTime(j.start) : "time not logged"));
