@@ -553,6 +553,8 @@ select { background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w
     <div class="card" style="margin-bottom:14px;display:grid;gap:8px">
       <button class="btn primary" type="button" id="r-xlsx">Statement check (Excel)</button>
       <p class="hint" id="r-xlsxnote" style="margin:0"></p>
+      <button class="btn" type="button" id="r-copytxt">Copy completed transfers as text</button>
+      <p class="hint" id="r-copynote" style="margin:0"></p>
     </div>
     <div id="r-delays"></div>
     <div class="sum" id="r-sum"></div>
@@ -1029,20 +1031,22 @@ select { background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w
   state.jobs = lsGet("cjl.jobs", {});
   function dispKey(n) { return String(n || "").replace(/\s+/g, " ").trim().toLowerCase(); }
   // Dispatcher names that differ only in capital letters (or extra spaces) are the same dispatcher. Every job shows the spelling used most often (a tie goes to the newest job).
+  function nameKey(n) { var k = dispKey(n); return k.replace(/\s/g, "") === "empirecls" ? "empirecls" : k; }
   function canonDispatchers() {
     var jobs = Object.keys(state.jobs).map(function (k) { return state.jobs[k]; }), tally = {}, canon = {};
     jobs.forEach(function (j) {
       var n = String(j.dispatcher || "").replace(/\s+/g, " ").trim(); if (!n) return;
-      var k = n.toLowerCase(), t = tally[k] || (tally[k] = {});
+      var k = nameKey(n), t = tally[k] || (tally[k] = {});
       var e = t[n] || (t[n] = { c: 0, last: "" }); e.c++; var stamp = (j.date || "") + (j.start || ""); if (stamp > e.last) e.last = stamp;
     });
     Object.keys(tally).forEach(function (k) {
       var best = null; Object.keys(tally[k]).forEach(function (n) { var e = tally[k][n]; if (!best || e.c > best.e.c || (e.c === best.e.c && e.last > best.e.last)) best = { n: n, e: e }; });
       canon[k] = best.n;
     });
-    jobs.forEach(function (j) { var n = String(j.dispatcher || "").replace(/\s+/g, " ").trim(); if (n) j.dispatcher = canon[n.toLowerCase()]; });
-    if (state.disp) state.disp = canon[dispKey(state.disp)] || state.disp;
-    if (typeof rep !== "undefined" && rep && rep.disp) rep.disp = canon[dispKey(rep.disp)] || rep.disp;
+    canon["empirecls"] = "EmpireCls";
+    jobs.forEach(function (j) { var n = String(j.dispatcher || "").replace(/\s+/g, " ").trim(); if (n) j.dispatcher = canon[nameKey(n)]; });
+    if (state.disp) state.disp = canon[nameKey(state.disp)] || state.disp;
+    if (typeof rep !== "undefined" && rep && rep.disp) rep.disp = canon[nameKey(rep.disp)] || rep.disp;
   }
   function saveLocal() { payCache = null; canonDispatchers(); lsSet("cjl.jobs", state.jobs); }
   function getPending() { return lsGet("cjl.pending", []); }
@@ -1516,7 +1520,8 @@ select { background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w
   }
   function renderList() {
     var all = sortedJobs(), rb = rangeBounds();
-    var month = all.filter(function (j) { return (!rb.lo || j.date >= rb.lo) && j.date <= rb.sumHi; });
+    var wideView = (state.disp || state.pay === "pending") && state.range === "7";
+    var month = all.filter(function (j) { return (wideView || ((!rb.lo || j.date >= rb.lo) && j.date <= rb.sumHi)) && matchType(j, state.filter) && (state.pay === "all" || (state.pay === "paid") === isPaid(j)) && (!state.disp || (j.dispatcher || "") === state.disp); });
     var hrs = month.reduce(function (s, j) { return s + hoursOf(j); }, 0);
     var got = month.reduce(function (s, j) { return s + recvOf(j); }, 0);
     var owed = month.reduce(function (s, j) { return s + owedOf(j); }, 0);
@@ -1539,15 +1544,16 @@ select { background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w
     function dispOk(j) { return !state.disp || (j.dispatcher || "") === state.disp; }
     var rows = all.filter(function (j) {
       if (!matchType(j, state.filter) || !dispOk(j)) return false;
-      if (!q) return payOk(j) && (state.disp || state.pay === "pending" || ((!cutoff || j.date >= cutoff) && j.date <= upper));
+      if (!q) return payOk(j) && (((state.disp || state.pay === "pending") && state.range === "7") || ((!cutoff || j.date >= cutoff) && j.date <= upper));
+      if (!payOk(j)) return false;
       return [j.jobNum, j.dispatcher, j.flight, j.pickup, j.dropoff, j.vehicle, j.notes, j.cxlNote, j.cxlBy].concat(j.stops || [], j.assigned || []).join(" ").toLowerCase().indexOf(q) >= 0;
     });
     if (state.disp) {
       var dOwed = rows.reduce(function (s, j) { return s + owedOf(j); }, 0), dGot = rows.reduce(function (s, j) { return s + recvOf(j); }, 0);
-      $("#sum").textContent = rows.length + (rows.length === 1 ? " job" : " jobs") + " · " + state.disp + " · all dates" + (state.filter !== "all" ? " · " + state.filter : "") + (state.pay !== "all" ? " · " + (state.pay === "pending" ? "To collect" : "Paid") : "") + " · " + fmtMoney(dOwed) + " to collect · " + fmtMoney(dGot) + " received";
+      $("#sum").textContent = rows.length + (rows.length === 1 ? " job" : " jobs") + " · " + state.disp + (state.range === "7" ? " · all dates" : " · " + rb.label) + (state.filter !== "all" ? " · " + state.filter : "") + (state.pay !== "all" ? " · " + (state.pay === "pending" ? "To collect" : "Paid") : "") + " · " + fmtMoney(dOwed) + " to collect · " + fmtMoney(dGot) + " received";
     }
-    var older = cutoff && !q && !state.disp && state.pay !== "pending" ? all.filter(function (j) { return matchType(j, state.filter) && payOk(j) && (j.date < cutoff || j.date > upper); }).length : 0;
-    var oldUnpaid = cutoff && !q && !state.disp && state.pay !== "pending" ?all.filter(function (j) { return !isPaid(j) && j.date < cutoff; }).length : 0;
+    var older = cutoff && !q && !((state.disp || state.pay === "pending") && state.range === "7") ? all.filter(function (j) { return matchType(j, state.filter) && payOk(j) && (j.date < cutoff || j.date > upper); }).length : 0;
+    var oldUnpaid = cutoff && !q && !((state.disp || state.pay === "pending") && state.range === "7") ?all.filter(function (j) { return !isPaid(j) && j.date < cutoff; }).length : 0;
     var list = $("#list"); list.innerHTML = "";
     var unrep = all.filter(function (j) { return isLate(j) && !j.reported; });
     if (unrep.length && state.filter !== "Delayed") {
@@ -2804,9 +2810,36 @@ select { background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w
       return dispKey(j.dispatcher) === key && !isFree(j) && (!rep.from || j.date >= rep.from) && (!rep.to || j.date <= rep.to);
     }).sort(function (a, b) { var x = (a.date || "") + (a.start || ""), y = (b.date || "") + (b.start || ""); return x < y ? 1 : x > y ? -1 : 0; });
   }
+  // Completed transfers (not cancelled, drop-off time entered) for the chosen dispatcher and dates, oldest first, as plain text to paste into a message.
+  function txtJobs() {
+    return stmtJobs().filter(function (j) { return j.type === "Transfer" && !isCxl(j) && j.end; }).reverse();
+  }
+  function txtReport(jobs) {
+    var out = [stmtDisp() + " transfers, " + fmtDay(jobs[0].date) + (jobs[0].date === jobs[jobs.length - 1].date ? "" : " to " + fmtDay(jobs[jobs.length - 1].date)) + " (" + jobs.length + (jobs.length === 1 ? " job)" : " jobs)")];
+    jobs.forEach(function (j) {
+      var l = ["", fmtDay(j.date) + (j.jobNum ? " | Job " + j.jobNum : "")];
+      if (j.vehicle) l.push("Vehicle: " + j.vehicle);
+      l.push("Pick-up: " + (j.start ? fmtTime(j.start) : "time not logged") + (j.pickup ? " - " + j.pickup : ""));
+      l.push("Drop-off: " + fmtTime(j.end) + (j.dropoff ? " - " + j.dropoff : ""));
+      var mi = fmtMiles(j); if (mi) l.push("Distance: " + mi);
+      out.push(l.join("\n"));
+    });
+    return out.join("\n");
+  }
+  function copyText(t) {
+    function fallback() {
+      try { var ta = document.createElement("textarea"); ta.value = t; ta.style.position = "fixed"; ta.style.opacity = "0"; document.body.append(ta); ta.select(); var ok = document.execCommand("copy"); ta.remove(); toast(ok ? "Copied" : "Copy is not allowed here. Select the text and copy it."); }
+      catch (e) { toast("Copy is not allowed here. Select the text and copy it."); }
+    }
+    try { navigator.clipboard.writeText(t).then(function () { toast("Copied"); }, fallback); } catch (e) { fallback(); }
+  }
+  $("#r-copytxt").addEventListener("click", function () { var jobs = txtJobs(); if (jobs.length) copyText(txtReport(jobs)); });
   function renderStmt() {
     var n = stmtJobs().length;
     $("#r-xlsx").disabled = !dl || !n;
+    var tn = txtJobs().length;
+    $("#r-copytxt").disabled = !tn;
+    $("#r-copynote").textContent = tn + " completed " + stmtDisp() + (tn === 1 ? " transfer" : " transfers") + " in the dates chosen above, ready to paste into a text message.";
     $("#r-xlsxnote").textContent = n + (n === 1 ? " " : " ") + stmtDisp() + (n === 1 ? " job" : " jobs") + " in the dates chosen above, newest first. No prices or notes are included.";
   }
   function xmlEsc(v) { return String(v).replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;"); }
