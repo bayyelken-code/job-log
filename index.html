@@ -2815,7 +2815,7 @@ select { background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w
   function txtJobs() {
     return stmtJobs().filter(function (j) { return j.type === "Transfer" && !isCxl(j) && j.end; }).reverse();
   }
-  // One completed job as plain text. Transfers: places and distance. Hourly jobs: times and hours only.
+  // One completed job as plain text: date, job number, vehicle and times (hours for hourly jobs). No places, distance or prices.
   function jobBlock(j) {
     var l = [fmtDay(j.date) + (j.jobNum ? " | Job " + j.jobNum : "")];
     if (j.vehicle) l.push("Vehicle: " + j.vehicle);
@@ -2826,9 +2826,6 @@ select { background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w
     } else {
       l.push("Pick-up time: " + (j.start ? fmtTime(j.start) : "not logged"));
       l.push("Drop-off time: " + fmtTime(j.end));
-      if (j.pickup) l.push("Pick-up location: " + j.pickup);
-      if (j.dropoff) l.push("Drop-off location: " + j.dropoff);
-      var mi = fmtMiles(j); if (mi) l.push("Distance: " + mi);
     }
     return l.join("\n");
   }
