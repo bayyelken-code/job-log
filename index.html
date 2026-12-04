@@ -1741,7 +1741,7 @@ select { background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w
     }
     var det = el("button", "jdet", "Details"); det.type = "button";
     det.addEventListener("click", function () { openJob(j.id); });
-    var foot = el("div", "jfoot"), rm = remindLink(j, "remind"); if (rm) foot.append(rm); foot.append(det); c.append(foot);
+    var foot = el("div", "jfoot"), rm = remindLink(j, "remind"); if (rm) foot.append(rm); if (canCopyJob(j)) { var cp = el("button", "jdet", "Copy text"); cp.type = "button"; cp.setAttribute("aria-label", "Copy this job as text"); cp.addEventListener("click", function () { copyJob(j); }); foot.append(cp); } foot.append(det); c.append(foot);
     c.addEventListener("click", function (e) { if (!e.target.closest("a,button")) openJob(j.id); });
     return c;
   }
@@ -1801,6 +1801,7 @@ select { background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w
       links.forEach(function (l) { var a = el("a", "navlink", l[0]); a.href = l[1]; a.target = "_blank"; a.rel = "noopener"; nb.append(a); });
       box.append(nb);
     }
+    if (canCopyJob(j)) { var cb = el("button", "btn", "Copy job as text"); cb.type = "button"; cb.addEventListener("click", function () { copyJob(j); }); box.append(cb); }
     var rl = remindLink(j, "btn"); if (rl) box.append(rl);
     var acts = el("div", "actions"), ed = el("button", "btn primary", "Edit job"), dl = el("button", "btn danger", "Delete job");
     ed.type = "button"; dl.type = "button";
@@ -2814,16 +2815,28 @@ select { background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w
   function txtJobs() {
     return stmtJobs().filter(function (j) { return j.type === "Transfer" && !isCxl(j) && j.end; }).reverse();
   }
+  // One completed job as plain text. Transfers: places and distance. Hourly jobs: times and hours only.
+  function jobBlock(j) {
+    var l = [fmtDay(j.date) + (j.jobNum ? " | Job " + j.jobNum : "")];
+    if (j.vehicle) l.push("Vehicle: " + j.vehicle);
+    if (j.type === "Hourly") {
+      l.push("Start: " + (j.start ? fmtTime(j.start) : "time not logged"));
+      l.push("End: " + fmtTime(j.end));
+      var h = hoursBetween(j.start, j.end); if (h != null) l.push("Hours: " + h + " h");
+    } else {
+      l.push("Pick-up time: " + (j.start ? fmtTime(j.start) : "not logged"));
+      l.push("Drop-off time: " + fmtTime(j.end));
+      if (j.pickup) l.push("Pick-up location: " + j.pickup);
+      if (j.dropoff) l.push("Drop-off location: " + j.dropoff);
+      var mi = fmtMiles(j); if (mi) l.push("Distance: " + mi);
+    }
+    return l.join("\n");
+  }
+  function canCopyJob(j) { return !isCxl(j) && !!j.end; }
+  function copyJob(j) { copyText(jobBlock(j)); }
   function txtReport(jobs) {
     var out = [stmtDisp() + " transfers, " + fmtDay(jobs[0].date) + (jobs[0].date === jobs[jobs.length - 1].date ? "" : " to " + fmtDay(jobs[jobs.length - 1].date)) + " (" + jobs.length + (jobs.length === 1 ? " job)" : " jobs)")];
-    jobs.forEach(function (j) {
-      var l = ["", fmtDay(j.date) + (j.jobNum ? " | Job " + j.jobNum : "")];
-      if (j.vehicle) l.push("Vehicle: " + j.vehicle);
-      l.push("Pick-up: " + (j.start ? fmtTime(j.start) : "time not logged") + (j.pickup ? " - " + j.pickup : ""));
-      l.push("Drop-off: " + fmtTime(j.end) + (j.dropoff ? " - " + j.dropoff : ""));
-      var mi = fmtMiles(j); if (mi) l.push("Distance: " + mi);
-      out.push(l.join("\n"));
-    });
+    jobs.forEach(function (j) { out.push("\n" + jobBlock(j)); });
     return out.join("\n");
   }
   function copyText(t) {
