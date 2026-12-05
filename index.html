@@ -271,7 +271,7 @@ button.grow { cursor: pointer; }
 .sheethead { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 14px; }
 .sheethead button { border: 0; background: transparent; color: var(--accent); font: 500 17px var(--font-body); padding: 6px 2px; cursor: pointer; }
 
-#delDlg, #okDlg { position: fixed; inset: 0; z-index: 60; background: rgba(0, 0, 0, .4); display: grid; align-items: center; padding: 16px; overflow-y: auto; }
+#delDlg, #okDlg, #txtDlg { position: fixed; inset: 0; z-index: 60; background: rgba(0, 0, 0, .4); display: grid; align-items: center; padding: 16px; overflow-y: auto; }
 .dlgcard { background: var(--surface); border-radius: 20px; padding: 20px 16px 16px; display: grid; gap: 14px; max-width: 420px; width: 100%; margin: 0 auto; box-shadow: 0 20px 60px rgba(0, 0, 0, .3); }
 #delYes:disabled { opacity: .4; }
 #lightbox { position: fixed; inset: 0; z-index: 55; background: rgba(0, 0, 0, .94); display: grid; grid-template-rows: auto 1fr; padding: max(12px, env(safe-area-inset-top, 0px)) 12px 12px; gap: 10px; }
@@ -951,6 +951,18 @@ select { background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w
       <button class="btn" type="button" id="delNo">Keep it</button>
       <button class="btn danger" type="button" id="delYes" disabled>Delete</button>
     </div>
+  </div>
+</div>
+<div id="txtDlg" role="dialog" aria-modal="true" aria-labelledby="txtTitle" hidden>
+  <div class="dlgcard">
+    <h2 id="txtTitle">Job text</h2>
+    <textarea id="txtBox" rows="9" readonly style="width:100%;box-sizing:border-box;font:15px/1.4 var(--font-body);padding:10px;border-radius:12px;border:.5px solid var(--line);background:var(--fill);color:var(--ink);resize:none"></textarea>
+    <p class="hint" style="margin:0">Tap Copy, or Share to send it straight to Messages. If a paste ever looks odd, tap the text, choose Select All, then Copy.</p>
+    <div class="row">
+      <button class="btn primary" type="button" id="txtCopy">Copy</button>
+      <button class="btn" type="button" id="txtShare">Share</button>
+    </div>
+    <button class="btn" type="button" id="txtClose">Close</button>
   </div>
 </div>
 <div id="okDlg" role="dialog" aria-modal="true" aria-labelledby="okTitle" hidden>
@@ -2848,13 +2860,21 @@ select { background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w
     jobs.forEach(function (j) { out.push("\n" + jobBlock(j)); });
     return out.join("\n");
   }
+  // Shows the text in a small box so it can be copied, shared, or selected by hand (the clipboard alone was unreliable in the Claude app).
   function copyText(t) {
-    function fallback() {
-      try { var ta = document.createElement("textarea"); ta.value = t; ta.style.position = "fixed"; ta.style.opacity = "0"; document.body.append(ta); ta.select(); var ok = document.execCommand("copy"); ta.remove(); toast(ok ? "Copied" : "Copy is not allowed here. Select the text and copy it."); }
-      catch (e) { toast("Copy is not allowed here. Select the text and copy it."); }
-    }
-    try { navigator.clipboard.writeText(t).then(function () { toast("Copied"); }, fallback); } catch (e) { fallback(); }
+    $("#txtBox").value = t; $("#txtDlg").hidden = false;
+    $("#txtShare").hidden = !navigator.share;
+    $("#txtBox").focus(); $("#txtBox").select(); try { $("#txtBox").setSelectionRange(0, t.length); } catch (e) {}
   }
+  function closeTxt() { $("#txtDlg").hidden = true; }
+  $("#txtClose").addEventListener("click", closeTxt);
+  $("#txtDlg").addEventListener("click", function (e) { if (e.target === this) closeTxt(); });
+  $("#txtCopy").addEventListener("click", function () {
+    var t = $("#txtBox").value, box = $("#txtBox");
+    function fallback() { box.focus(); box.select(); try { box.setSelectionRange(0, t.length); var ok = document.execCommand("copy"); toast(ok ? "Copied" : "Select the text and copy it"); } catch (e) { toast("Select the text and copy it"); } }
+    try { navigator.clipboard.writeText(t).then(function () { toast("Copied"); }, fallback); } catch (e) { fallback(); }
+  });
+  $("#txtShare").addEventListener("click", function () { try { navigator.share({ text: $("#txtBox").value }).catch(function () {}); } catch (e) {} });
   $("#r-copytxt").addEventListener("click", function () { var jobs = txtJobs(); if (jobs.length) copyText(txtReport(jobs)); });
   function renderStmt() {
     var n = stmtJobs().length;
