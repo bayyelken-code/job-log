@@ -553,7 +553,7 @@ select { background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w
     <div class="card" style="margin-bottom:14px;display:grid;gap:8px">
       <button class="btn primary" type="button" id="r-xlsx">Statement check (Excel)</button>
       <p class="hint" id="r-xlsxnote" style="margin:0"></p>
-      <button class="btn" type="button" id="r-copytxt">Copy completed transfers as text</button>
+      <button class="btn" type="button" id="r-copytxt">Copy completed jobs as text</button>
       <p class="hint" id="r-copynote" style="margin:0"></p>
     </div>
     <div id="r-delays"></div>
@@ -2813,26 +2813,38 @@ select { background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w
   }
   // Completed transfers (not cancelled, drop-off time entered) for the chosen dispatcher and dates, oldest first, as plain text to paste into a message.
   function txtJobs() {
-    return stmtJobs().filter(function (j) { return j.type === "Transfer" && !isCxl(j) && j.end; }).reverse();
+    return stmtJobs().filter(function (j) { return (!isEmpire(j) || j.type === "Transfer") && !isCxl(j) && j.end; }).reverse();
   }
   // One completed job as plain text: date, job number, vehicle and times (hours for hourly jobs). No places, distance or prices.
   function jobBlock(j) {
-    var l = [fmtDay(j.date) + (j.jobNum ? " | Job " + j.jobNum : ""), "Job type: " + j.type];
-    if (j.vehicle) l.push("Vehicle: " + j.vehicle);
-    if (j.type === "Hourly") {
+    var l = [], isH = j.type === "Hourly";
+    if (isEmpire(j)) {
+      l.push(fmtDay(j.date) + (j.jobNum ? " | Job " + j.jobNum : ""), "Job type: " + j.type);
+      if (j.vehicle) l.push("Vehicle: " + j.vehicle);
+    } else {
+      l.push("Date: " + fmtDay(j.date), "Job type: " + j.type + (!isH && j.roundTrip ? ", round trip" : ""));
+      if (j.vehicle) l.push("Vehicle: " + j.vehicle);
+    }
+    if (isH) {
       l.push("Start: " + (j.start ? fmtTime(j.start) : "time not logged"));
       l.push("End: " + fmtTime(j.end));
       var h = hoursBetween(j.start, j.end); if (h != null) l.push("Hours: " + h + " h");
     } else {
       l.push("Pick-up time: " + (j.start ? fmtTime(j.start) : "not logged"));
       l.push("Drop-off time: " + fmtTime(j.end));
+      if (!isEmpire(j)) {
+        if (j.pickup) l.push("Pick-up address: " + j.pickup);
+        (j.stops || []).forEach(function (st, n) { if (st) l.push("Stop " + (n + 1) + ": " + st); });
+        if (j.dropoff) l.push("Drop-off address: " + j.dropoff);
+        if (j.miles != null) l.push("Total distance: " + fmtMiles(j) + (j.roundTrip ? " (round trip, there and back)" : ""));
+      }
     }
     return l.join("\n");
   }
   function canCopyJob(j) { return !isCxl(j) && !!j.end; }
   function copyJob(j) { copyText(jobBlock(j)); }
   function txtReport(jobs) {
-    var out = [stmtDisp() + " transfers, " + fmtDay(jobs[0].date) + (jobs[0].date === jobs[jobs.length - 1].date ? "" : " to " + fmtDay(jobs[jobs.length - 1].date)) + " (" + jobs.length + (jobs.length === 1 ? " job)" : " jobs)")];
+    var out = [stmtDisp() + (dispKey(stmtDisp()).replace(/\s/g, "") === "empirecls" ? " transfers, " : " jobs, ") + fmtDay(jobs[0].date) + (jobs[0].date === jobs[jobs.length - 1].date ? "" : " to " + fmtDay(jobs[jobs.length - 1].date)) + " (" + jobs.length + (jobs.length === 1 ? " job)" : " jobs)")];
     jobs.forEach(function (j) { out.push("\n" + jobBlock(j)); });
     return out.join("\n");
   }
@@ -2849,7 +2861,7 @@ select { background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w
     $("#r-xlsx").disabled = !dl || !n;
     var tn = txtJobs().length;
     $("#r-copytxt").disabled = !tn;
-    $("#r-copynote").textContent = tn + " completed " + stmtDisp() + (tn === 1 ? " transfer" : " transfers") + " in the dates chosen above, ready to paste into a text message.";
+    $("#r-copynote").textContent = tn + " completed " + stmtDisp() + (tn === 1 ? " job" : " jobs") + (dispKey(stmtDisp()).replace(/\s/g, "") === "empirecls" ? " (transfers only)" : "") + " in the dates chosen above, ready to paste into a text message.";
     $("#r-xlsxnote").textContent = n + (n === 1 ? " " : " ") + stmtDisp() + (n === 1 ? " job" : " jobs") + " in the dates chosen above, newest first. No prices or notes are included.";
   }
   function xmlEsc(v) { return String(v).replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;"); }
