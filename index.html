@@ -2869,10 +2869,13 @@ select { background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w
   function closeTxt() { $("#txtDlg").hidden = true; }
   $("#txtClose").addEventListener("click", closeTxt);
   $("#txtDlg").addEventListener("click", function (e) { if (e.target === this) closeTxt(); });
+  // Copy the same way a hand copy works (select the box, then the phone's own copy). The clipboard API pasted as web-link text in Apple Messages, so it is only the fallback.
   $("#txtCopy").addEventListener("click", function () {
-    var t = $("#txtBox").value, box = $("#txtBox");
-    function fallback() { box.focus(); box.select(); try { box.setSelectionRange(0, t.length); var ok = document.execCommand("copy"); toast(ok ? "Copied" : "Select the text and copy it"); } catch (e) { toast("Select the text and copy it"); } }
-    try { navigator.clipboard.writeText(t).then(function () { toast("Copied"); }, fallback); } catch (e) { fallback(); }
+    var t = $("#txtBox").value, box = $("#txtBox"), ok = false;
+    box.focus(); box.select();
+    try { box.setSelectionRange(0, t.length); ok = document.execCommand("copy"); } catch (e) { ok = false; }
+    if (ok) { toast("Copied"); return; }
+    try { navigator.clipboard.writeText(t).then(function () { toast("Copied"); }, function () { toast("Select the text and copy it"); }); } catch (e) { toast("Select the text and copy it"); }
   });
   $("#txtShare").addEventListener("click", function () { try { navigator.share({ text: $("#txtBox").value }).catch(function () {}); } catch (e) {} });
   $("#r-copytxt").addEventListener("click", function () { var jobs = txtJobs(); if (jobs.length) copyText(txtReport(jobs)); });
