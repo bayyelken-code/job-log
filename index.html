@@ -105,6 +105,9 @@ input:focus-visible, textarea:focus-visible, select:focus-visible, button:focus-
 .stops { display: grid; gap: 10px; }
 .stop { display: grid; grid-template-columns: auto 1fr auto; gap: 8px; align-items: center; }
 .stop.tm { grid-template-columns: auto 1fr 112px auto; }
+.stop .laxchk { grid-column: 1 / -1; display: flex; align-items: center; gap: 8px; font: 500 13px var(--font-body); color: var(--muted); margin: -2px 0 2px 60px; }
+.stop .laxchk input { width: 18px; height: 18px; margin: 0; }
+.ecrules { margin: 10px 0; } .ecrules table { width: 100%; border-collapse: collapse; font: 500 13px var(--font-body); } .ecrules th, .ecrules td { text-align: left; padding: 6px 4px; border-bottom: 1px solid var(--line, #e5e5ea); vertical-align: top; } .ecrules th { color: var(--muted); font-weight: 600; }
 .stop span { font: 600 12px var(--font-body); color: var(--muted); width: 52px; }
 .btn {
   display: inline-flex; align-items: center; justify-content: center; min-height: 50px; padding: 10px 18px; border-radius: 14px; border: 0;
@@ -406,6 +409,8 @@ select { background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w
         <div class="cap">Jobs assigned during these hours</div>
         <div class="stops" id="assigned"></div>
         <button class="btn small ghost" type="button" id="addAssigned" style="margin-top:8px">+ Add job number</button>
+        <p class="hint" style="margin:8px 0 0">Tick "LAX pick-up" on each assigned job that started at LAX. EmpireCls adds $14 for each one.</p>
+        <label class="chk" for="f-dedic" style="margin-top:8px"><input type="checkbox" id="f-dedic"><span>One dedicated customer all these hours (I keep the whole tip)</span></label>
       </div>
       <div id="milesWrap" class="row">
         <label class="f" for="f-miles">Distance (miles)<input type="number" id="f-miles" inputmode="decimal" step="0.1" min="0" placeholder="Pick-up to drop-off"></label>
@@ -448,6 +453,7 @@ select { background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w
       <datalist id="dl-why"><option value="Flight delayed"><option value="Passenger late"><option value="Baggage / customs"><option value="Traffic"><option value="Extra stop"><option value="Wrong pick-up info"></datalist>
       <p class="hint" id="milesEstNote" hidden style="margin:-6px 0 0">This distance is an estimate. Check it in Maps, or edit the number to replace it.</p>
       <div id="payWrap" style="display:grid;gap:14px">
+      <label class="f" for="f-ecbase" id="baseWrap">EmpireCls fare from the statement (Comm. Base, $), transfers only<input type="number" id="f-ecbase" inputmode="decimal" step="0.01" min="0" placeholder="Optional. Fills in the exact pay by their rules"></label>
       <label class="f" for="f-price"><span id="priceLabTxt">Agreed or offered price ($)</span><input type="number" id="f-price" inputmode="decimal" step="0.01" min="0" placeholder="Leave blank if none"></label>
       <p class="hint" id="priceHint" hidden style="margin:-6px 0 0">The company sends the rate on the statement, usually about 30 days later. Leave this blank until then, then edit the job and enter the amount.</p>
       <div class="seg" role="radiogroup" aria-label="Payment status">
@@ -782,7 +788,7 @@ select { background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w
         <button class="btn ghost" type="button" id="bk-csv">Spreadsheet only (CSV, no screenshots)</button>
       </div>
       <p class="hint" id="bk-msg" style="margin-top:10px"></p>
-      <p class="hint" style="margin-top:6px">App version F14. Updates keep your jobs and rates.</p>
+      <p class="hint" style="margin-top:6px">App version F23. Updates keep your jobs and rates.</p>
       <hr style="border:0;border-top:1px dashed var(--line);margin:18px 0">
       <p class="hint" style="margin-bottom:10px">Restore: pick a backup file you downloaded earlier (ZIP or CSV). Jobs already in the app are skipped, so nothing doubles up. A ZIP also brings back the proof screenshots.</p>
       <input type="file" id="bk-file" accept=".zip,.csv,application/zip,text/csv" hidden>
@@ -1162,6 +1168,7 @@ select { background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w
     updateMilesTip();
     $("#stopsWrap").hidden = false;
     $("#assignedWrap").hidden = !hourly;
+    $("#baseWrap").hidden = hourly;
     $("#milesWrap").hidden = hourly;
     applyStatus();
     renderFormNav();
@@ -1272,7 +1279,7 @@ select { background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w
     });
   });
 
-  function addListRow(wrapSel, label, placeholder, val, withTime, timeVal) {
+  function addListRow(wrapSel, label, placeholder, val, withTime, timeVal, laxVal) {
     var wrap = $(wrapSel), n = wrap.children.length + 1;
     var row = el("div", "stop");
     var lab = el("span", null, label + " " + n);
@@ -1285,11 +1292,12 @@ select { background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w
       Array.prototype.forEach.call(wrap.children, function (r, i) { r.firstChild.textContent = label + " " + (i + 1); });
     });
     if (tm) row.append(lab, inp, tm, rm); else row.append(lab, inp, rm);
+    if (tm) { var lxl = el("label", "laxchk"), lxc = el("input"); lxc.type = "checkbox"; lxc.className = "lax"; lxc.checked = !!laxVal; lxl.append(lxc, el("span", null, "LAX pick-up (+$14)")); lxl.querySelector("span").style.cssText = "width:auto;font:inherit;color:inherit"; row.append(lxl); }
     wrap.append(row);
     if (!val) inp.focus();
   }
   function addStopRow(val) { addListRow("#stops", "Stop", "Address or place", val); }
-  function addAssignedRow(val, t) { addListRow("#assigned", "Job", "Job number", val, true, t); }
+  function addAssignedRow(val, t, lax) { addListRow("#assigned", "Job", "Job number", val, true, t, lax); }
   $("#addStop").addEventListener("click", function () { addStopRow(""); });
   $("#addAssigned").addEventListener("click", function () { addAssignedRow(""); });
 
@@ -1340,7 +1348,7 @@ select { background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w
     $("#proofMsg").textContent = "Screenshots are kept on this phone as evidence and go into the backup file.";
     $("#f-date").value = todayStr();
     document.querySelector('input[name="jtype"][value="Hourly"]').checked = true;
-    $("#stops").innerHTML = ""; $("#assigned").innerHTML = "";
+    $("#stops").innerHTML = ""; $("#assigned").innerHTML = ""; $("#f-dedic").checked = false; $("#f-ecbase").value = "";
     $("#formTitle").textContent = "New job";
     $("#saveBtn").textContent = "Save job";
     $("#delBtn").hidden = true;
@@ -1364,7 +1372,8 @@ select { background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w
     $("#f-miles").value = j.miles == null ? "" : j.miles;
     state.milesEst = j.milesEst && j.miles != null ? $("#f-miles").value.trim() : "";
     (j.stops || []).forEach(function (s) { addStopRow(s); });
-    (j.assigned || []).forEach(function (s, i) { addAssignedRow(s, (j.assignedStart || [])[i]); });
+    (j.assigned || []).forEach(function (s, i) { addAssignedRow(s, (j.assignedStart || [])[i], (j.assignedLax || [])[i]); });
+    $("#f-dedic").checked = !!j.dedicated; $("#f-ecbase").value = j.ecBase == null ? "" : j.ecBase;
     document.querySelector('input[name="pay"][value="' + (j.paid ? "paid" : "pending") + '"]').checked = true;
     $("#f-recv").value = j.received == null ? "" : j.received; $("#f-paiddate").value = j.paidDate || "";
     document.querySelector('input[name="jstatus"][value="' + (j.status || "done") + '"]').checked = true;
@@ -1393,10 +1402,10 @@ select { background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w
     var paid = st !== "cxl_free" && document.querySelector('input[name="pay"]:checked').value === "paid";
     var hasDelay = type === "Transfer" && !isC && Number($("#f-delay").value) > 0;
     var recvRaw = $("#f-recv").value.trim();
-    var assigned = [], assignedStart = [];
+    var assigned = [], assignedStart = [], assignedLax = [];
     if (type === "Hourly") Array.prototype.forEach.call($("#assigned").children, function (r) {
       var v = r.querySelector('input[type="text"]').value.trim();
-      if (v) { assigned.push(v); assignedStart.push(r.querySelector('input[type="time"]').value); }
+      if (v) { assigned.push(v); assignedStart.push(r.querySelector('input[type="time"]').value); assignedLax.push(!!(r.querySelector('input.lax') && r.querySelector('input.lax').checked)); }
     });
     var stops = Array.prototype.map.call($("#stops").querySelectorAll("input"), function (i) { return i.value.trim(); }).filter(Boolean);
     var job = {
@@ -1416,6 +1425,9 @@ select { background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w
       stops: stops,
       assigned: assigned,
       assignedStart: assignedStart,
+      assignedLax: assignedLax,
+      dedicated: type === "Hourly" && $("#f-dedic").checked,
+      ecBase: type === "Transfer" && $("#f-ecbase").value.trim() !== "" && !isNaN(Number($("#f-ecbase").value)) ? Number($("#f-ecbase").value) : null,
       miles: type === "Transfer" && milesRaw !== "" && !isNaN(Number(milesRaw)) ? Number(milesRaw) : null,
       milesEst: type === "Transfer" && milesRaw !== "" && milesIsEst(),
       pob: type === "Transfer" && !isC ? $("#f-pob").value : "",
@@ -1799,7 +1811,7 @@ select { background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w
     var hrs = isCxl(j) ? null : hoursBetween(j.start, j.end), outcome = isCxl(j) ? (isFree(j) ? "Cancelled, no charge" : "Cancelled, billable") : isOpen(j) ? "Open, waiting for the " + (j.type === "Hourly" ? "end" : "drop-off") + " time" : "Completed";
     sec([["Time", fmtTime(j.start) + (j.end ? " – " + fmtTime(j.end) + (hrs != null ? " (" + hrs + " h)" : "") : "")], ["Outcome", outcome], ["Job #", j.jobNum], ["Dispatcher", j.dispatcher], ["Vehicle", j.vehicle], ["Job came from", j.source === "Direct" ? "Direct customer" : j.source === "Affiliate" ? "Affiliate (middle man)" : ""], ["Flight", j.flight]]);
     sec([["Pick-up", j.pickup], ["Stops", (j.stops || []).join("\n")], ["Drop-off", j.dropoff], ["Distance", j.miles != null ? fmtMiles(j) + (j.roundTrip ? " (round trip total)" : " (pick-up to drop-off)") : ""]]);
-    if (j.assigned && j.assigned.length) sec([["Assigned jobs", j.assigned.map(function (a, i) { var t = (j.assignedStart || [])[i]; return "#" + a + (t ? ", " + fmtTime(t) : ""); }).join("\n")]]);
+    if (j.assigned && j.assigned.length) sec([["Assigned jobs", j.assigned.map(function (a, i) { var t = (j.assignedStart || [])[i]; return "#" + a + (t ? ", " + fmtTime(t) : "") + ((j.assignedLax || [])[i] ? ", LAX pick-up" : ""); }).join("\n")]]);
     if (j.type === "Transfer" && !isCxl(j)) sec([["Passenger on board", j.pob ? fmtTime(j.pob) : ""], ["Delay", j.delay > 0 ? fmtDelay(j.delay) + (j.delayWhy ? ", " + j.delayWhy : "") : ""], ["Reported to dispatcher", j.delay > GRACE ? (j.reported ? "Yes" + (j.reportedOn ? ", " + j.reportedOn : "") : "Not yet") : ""]]);
     var sd = stmtDays(j);
     sec([["Price", j.price != null ? fmtMoney(j.price) : (j.status === "cxl_bill" ? "Waiting for the statement" : "")], ["Per mile", j.price != null && j.miles > 0 ? fmtMoney(j.price / j.miles) + " per mile" : ""], ["Payment", isFree(j) ? "No charge" : j.paid ? "Paid" : "Pending"], ["Received", j.paid && j.received != null ? fmtMoney(j.received) : ""], ["Paid on", j.paid && j.paidDate ? fmtDay(j.paidDate) : ""], ["Statement", sd == null ? "" : sd >= 30 ? "Due, ask Source A" : "Awaiting statement"]]);
@@ -2658,7 +2670,56 @@ select { background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w
     return (payCache = list);
   }
   // Returns {v, lo, hi, n, how} from your own paid jobs, or {why} when there is nothing to go on. Never uses made-up rates.
+  // ---------- EmpireCls pay rules (read from their statements, Nov 2026) ----------
+  // Transfer: you get (100 - cut)% of their fare, plus a gratuity of grat% of the fare, plus $14 if the pick-up is LAX. If that total is over the fee threshold, a dispatcher fee comes off it.
+  // Hourly: rate x billed hours (your hours + extra hour, rounded down to the step), plus $14 per LAX pick-up, and the dispatcher fee always comes off.
+  var EC_DEF = { cut: 35, grat: 20, lax: 14, fee: 15, feeOver: 100, rate: 85, extraH: 1, step: 0.25 };
+  function ecRules() { var s = lsGet("cjl.ecrules", {}), o = {}; Object.keys(EC_DEF).forEach(function (k) { o[k] = typeof s[k] === "number" && isFinite(s[k]) ? s[k] : EC_DEF[k]; }); return o; }
+  function ecIsLax(j) { return /\blax\b|los angeles international/i.test(j.pickup || ""); }
+  function ecMoney(n) { return Math.round(n * 100) / 100; }
+  // What EmpireCls shows as the fare (Comm. Base) for this transfer: the one typed from the statement, else learned from other jobs that have one.
+  function ecFare(j) {
+    if (j.ecBase > 0) return { v: j.ecBase, src: "statement fare" };
+    if (!(j.miles > 0)) return null;
+    var pts = [];
+    Object.keys(state.jobs).forEach(function (id) { var d = state.jobs[id]; if (d.id !== j.id && isEmpire(d) && d.type === "Transfer" && d.ecBase > 0 && d.miles > 0) pts.push([d.miles, d.ecBase]); });
+    if (!pts.length) return null;
+    var n = pts.length, mx = pts.reduce(function (t, p) { return t + p[0]; }, 0) / n, my = pts.reduce(function (t, p) { return t + p[1]; }, 0) / n;
+    var sxx = pts.reduce(function (t, p) { return t + (p[0] - mx) * (p[0] - mx); }, 0), b = sxx > 25 ? pts.reduce(function (t, p) { return t + (p[0] - mx) * (p[1] - my); }, 0) / sxx : 0, a = my - b * mx;
+    var v = n >= 3 && b > 0 && a >= 0 ? a + b * j.miles : (my / mx) * j.miles;
+    return { v: v, src: "fare learned from " + n + (n === 1 ? " statement job" : " statement jobs"), vague: true };
+  }
+  // Returns {v, lo, hi, how, lines:[[label, amount]...]} or null when the rules cannot be applied yet.
+  function ecRuleEstimate(j) {
+    var R = ecRules(), lines = [], gross, toll = 0, grat = 0, how, lo, hi, feeAlways = false, vague = false, billed, noExtra;
+    if (j.type === "Hourly") {
+      var h = hoursBetween(j.start, j.end); if (!(h > 0)) return null;
+      billed = Math.floor((h + R.extraH) / R.step + 1e-9) * R.step; noExtra = Math.floor(h / R.step + 1e-9) * R.step;
+      gross = billed * R.rate;
+      var nl = (j.assignedLax || []).filter(Boolean).length; toll = nl * R.lax; feeAlways = true;
+      lines.push([ecMoney(billed) + " billed h x $" + R.rate + " (your " + ecMoney(h) + " h + " + R.extraH + " h, to the nearest " + R.step + " below)", gross]);
+      if (toll) lines.push([nl + " LAX pick-up" + (nl === 1 ? "" : "s") + " x $" + R.lax, toll]);
+      how = "EmpireCls hourly rules" + (nl ? "" : ", no LAX pick-ups ticked") + (j.dedicated ? ", tip not included (yours in full)" : ", tip not included");
+    } else if (j.type === "Transfer") {
+      var f = ecFare(j); if (!f) return null;
+      vague = !!f.vague; gross = f.v * (1 - R.cut / 100); grat = f.v * R.grat / 100; toll = ecIsLax(j) ? R.lax : 0;
+      lines.push(["Fare " + ecMoney(f.v) + " minus " + R.cut + "% EmpireCls cut", gross]); lines.push(["Gratuity " + R.grat + "% of the fare", grat]);
+      if (toll) lines.push(["LAX pick-up", toll]);
+      how = "EmpireCls transfer rules (" + f.src + ")";
+    } else return null;
+    var due = gross + grat + toll, fee = feeAlways || due > R.feeOver ? due * R.fee / 100 : 0, v = due - fee;
+    if (fee) lines.push(["Dispatcher fee " + R.fee + "%", -fee]);
+    lines.push(["Estimated pay", v]);
+    lo = v; hi = v;
+    if (j.type === "Transfer") {
+      var nearEdge = Math.abs(due - R.feeOver) < R.feeOver * 0.08; // close to the threshold, so the fee is a coin toss
+      if (nearEdge) { lo = Math.min(due, due * (1 - R.fee / 100)); hi = Math.max(due, due * (1 - R.fee / 100)); how += ", fee uncertain near $" + R.feeOver; }
+      if (vague) { lo *= 0.88; hi *= 1.12; }
+    } else { lo = noExtra * R.rate * (1 - R.fee / 100) + toll * (1 - R.fee / 100); hi = v; }
+    return { v: Math.round(v), lo: Math.round(Math.min(lo, v)), hi: Math.round(Math.max(hi, v)), n: 0, how: how, rule: true, lines: lines };
+  }
   function expectedPay(j) {
+    if (!isCxl(j)) { var re = ecRuleEstimate(j); if (re) return re; }
     var data = payData().filter(function (d) { return d.id !== j.id; });
     var kind = isCxl(j) ? "cxl" : j.type, hrs = kind === "Hourly" ? hoursBetween(j.start, j.end) : null;
     if (kind === "Hourly" && !(hrs > 0)) return { why: "Add the end time to estimate" };
@@ -2717,16 +2778,40 @@ select { background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w
       if (e.v == null) { value = "—"; sub += " · " + e.why; }
       else {
         value = "≈ " + fmtMoney(e.v); small = e.hi - e.lo >= 2 ? fmtMoney(e.lo) + " – " + fmtMoney(e.hi) : "";
-        sub += " · from " + e.n + (e.n === 1 ? " job" : " jobs") + (e.how ? ", " + e.how : "") + (performed(j) ? "" : " · not done yet");
+        sub += (e.rule ? " · " + e.how : " · from " + e.n + (e.n === 1 ? " job" : " jobs") + (e.how ? ", " + e.how : "")) + (performed(j) ? "" : " · not done yet");
       }
     }
     var r = grow(jobLabel(j), sub, value, small, function () { openJob(j.id); });
     var s = r.querySelector(".gv small"); if (s) s.style.color = "var(--muted)";
     return r;
   }
+  function renderEcChart(body) {
+    var R = ecRules(), d = el("details", "ecrules"), sm = el("summary", null, "How EmpireCls pays you (commission chart and settings)"); sm.style.cssText = "cursor:pointer;font-weight:600;padding:8px 4px";
+    d.append(sm);
+    var t = document.createElement("table");
+    function row(a, b, c, th) { var r = document.createElement("tr"); [a, b, c].forEach(function (x) { var e = document.createElement(th ? "th" : "td"); e.textContent = x; r.append(e); }); t.append(r); }
+    row("", "Hourly / standby", "Transfer", true);
+    row("Customer fare", "$" + R.rate + " per billed hour", "Their fare (Comm. Base)");
+    row("EmpireCls keeps", "Already taken out of the rate", R.cut + "% of the fare");
+    row("Tip", "Not on the statement. If one dedicated customer, you keep it all", R.grat + "% gratuity on the statement, all yours");
+    row("LAX pick-up", "+$" + R.lax + " for each LAX pick-up", "+$" + R.lax + " if the pick-up is LAX");
+    row("Dispatcher fee (Ali)", R.fee + "% of everything above, every time", R.fee + "% of the total, only when the total is over $" + R.feeOver);
+    row("Billed time", "Your hours + " + R.extraH + " h, rounded down to " + R.step + " h", "n/a");
+    row("You take home", "(Rate x hours + LAX) x " + (100 - R.fee) + "%", "((Fare x " + (100 - R.cut) + "% + gratuity + LAX) x " + (100 - R.fee) + "% if over $" + R.feeOver + ")");
+    d.append(t);
+    var ex = el("p", "hint", "Example: a $177.60 fare from a downtown hotel. $177.60 x 65% = $115.44, plus 20% gratuity $35.52 = $150.96. That is over $" + R.feeOver + ", so 15% ($22.64) comes off, and you take home $128.32. A $109 fare with no airport stays under $100 and no fee is taken."); d.append(ex);
+    var g = el("div", "row"); g.style.cssText = "display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:8px";
+    [["cut", "EmpireCls cut (%)"], ["grat", "Gratuity (%)"], ["lax", "LAX pick-up ($)"], ["fee", "Dispatcher fee (%)"], ["feeOver", "Fee applies over ($)"], ["rate", "Hourly rate ($/h)"], ["extraH", "Extra hours billed"], ["step", "Round down to (h)"]].forEach(function (f) {
+      var lab = el("label", "f"), inp = el("input"); lab.append(f[1]); inp.type = "number"; inp.step = "any"; inp.min = "0"; inp.value = R[f[0]];
+      inp.addEventListener("change", function () { var s = lsGet("cjl.ecrules", {}), v = parseFloat(inp.value); if (isFinite(v) && v >= 0) s[f[0]] = v; else delete s[f[0]]; lsSet("cjl.ecrules", s); payCache = null; renderPay(); });
+      lab.append(inp); g.append(lab);
+    });
+    d.append(g); body.append(d);
+  }
   function renderPay() {
     var body = $("#payBody"), jobs = empireJobs(); body.innerHTML = "";
     if (payTermOpen) { renderPayForm(body, jobs.filter(function (j) { return termKey(j.date) === payTermOpen; })); return; }
+    renderEcChart(body);
     var waiting = 0, nW = 0, unknown = 0, expE = 0, expR = 0, nX = 0;
     jobs.forEach(function (j) {
       if (j.paid) { if (j.expected != null) { nX++; expE += j.expected; expR += recvOf(j); } return; }
