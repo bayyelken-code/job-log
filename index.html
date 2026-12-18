@@ -788,7 +788,7 @@ select { background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w
         <button class="btn ghost" type="button" id="bk-csv">Spreadsheet only (CSV, no screenshots)</button>
       </div>
       <p class="hint" id="bk-msg" style="margin-top:10px"></p>
-      <p class="hint" style="margin-top:6px">App version F23. Updates keep your jobs and rates.</p>
+      <p class="hint" style="margin-top:6px">App version F24. Updates keep your jobs and rates.</p>
       <hr style="border:0;border-top:1px dashed var(--line);margin:18px 0">
       <p class="hint" style="margin-bottom:10px">Restore: pick a backup file you downloaded earlier (ZIP or CSV). Jobs already in the app are skipped, so nothing doubles up. A ZIP also brings back the proof screenshots.</p>
       <input type="file" id="bk-file" accept=".zip,.csv,application/zip,text/csv" hidden>
@@ -2671,9 +2671,9 @@ select { background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w
   }
   // Returns {v, lo, hi, n, how} from your own paid jobs, or {why} when there is nothing to go on. Never uses made-up rates.
   // ---------- EmpireCls pay rules (read from their statements, Nov 2026) ----------
-  // Transfer: you get (100 - cut)% of their fare, plus a gratuity of grat% of the fare, plus $14 if the pick-up is LAX. If that total is over the fee threshold, a dispatcher fee comes off it.
+  // Transfer: you get (100 - cut)% of their fare, plus a gratuity of grat% of the fare, plus $14 if the pick-up is LAX. The dispatcher fee comes off every SUV transfer and never a Sedan transfer.
   // Hourly: rate x billed hours (your hours + extra hour, rounded down to the step), plus $14 per LAX pick-up, and the dispatcher fee always comes off.
-  var EC_DEF = { cut: 35, grat: 20, lax: 14, fee: 15, feeOver: 100, rate: 85, extraH: 1, step: 0.25 };
+  var EC_DEF = { cut: 35, grat: 20, lax: 14, fee: 15, rate: 85, extraH: 1, step: 0.25 };
   function ecRules() { var s = lsGet("cjl.ecrules", {}), o = {}; Object.keys(EC_DEF).forEach(function (k) { o[k] = typeof s[k] === "number" && isFinite(s[k]) ? s[k] : EC_DEF[k]; }); return o; }
   function ecIsLax(j) { return /\blax\b|los angeles international/i.test(j.pickup || ""); }
   function ecMoney(n) { return Math.round(n * 100) / 100; }
@@ -2707,13 +2707,14 @@ select { background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w
       if (toll) lines.push(["LAX pick-up", toll]);
       how = "EmpireCls transfer rules (" + f.src + ")";
     } else return null;
-    var due = gross + grat + toll, fee = feeAlways || due > R.feeOver ? due * R.fee / 100 : 0, v = due - fee;
-    if (fee) lines.push(["Dispatcher fee " + R.fee + "%", -fee]);
+    var unk = j.type === "Transfer" && !j.vehicle, sedanT = j.type === "Transfer" && j.vehicle === "Sedan";
+    var due = gross + grat + toll, fee = (feeAlways || (!sedanT && !unk)) ? due * R.fee / 100 : unk ? due * R.fee / 200 : 0, v = due - fee;
+    if (sedanT) lines.push(["No dispatcher fee on Sedan transfers", 0]); else if (unk) lines.push(["Dispatcher fee " + R.fee + "% applies if SUV, half shown (choose the vehicle)", -fee]); else if (fee) lines.push(["Dispatcher fee " + R.fee + "%", -fee]);
     lines.push(["Estimated pay", v]);
     lo = v; hi = v;
     if (j.type === "Transfer") {
-      var nearEdge = Math.abs(due - R.feeOver) < R.feeOver * 0.08; // close to the threshold, so the fee is a coin toss
-      if (nearEdge) { lo = Math.min(due, due * (1 - R.fee / 100)); hi = Math.max(due, due * (1 - R.fee / 100)); how += ", fee uncertain near $" + R.feeOver; }
+      if (unk) { lo = due * (1 - R.fee / 100); hi = due; how += ", vehicle not chosen so the fee is uncertain"; }
+      else how += sedanT ? ", Sedan: no fee" : ", SUV: fee applies";
       if (vague) { lo *= 0.88; hi *= 1.12; }
     } else { lo = noExtra * R.rate * (1 - R.fee / 100) + toll * (1 - R.fee / 100); hi = v; }
     return { v: Math.round(v), lo: Math.round(Math.min(lo, v)), hi: Math.round(Math.max(hi, v)), n: 0, how: how, rule: true, lines: lines };
@@ -2795,13 +2796,13 @@ select { background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w
     row("EmpireCls keeps", "Already taken out of the rate", R.cut + "% of the fare");
     row("Tip", "Not on the statement. If one dedicated customer, you keep it all", R.grat + "% gratuity on the statement, all yours");
     row("LAX pick-up", "+$" + R.lax + " for each LAX pick-up", "+$" + R.lax + " if the pick-up is LAX");
-    row("Dispatcher fee (Ali)", R.fee + "% of everything above, every time", R.fee + "% of the total, only when the total is over $" + R.feeOver);
+    row("Dispatcher fee (Ali)", R.fee + "% of everything above, every time", R.fee + "% of the total on SUV transfers. None on Sedan transfers");
     row("Billed time", "Your hours + " + R.extraH + " h, rounded down to " + R.step + " h", "n/a");
-    row("You take home", "(Rate x hours + LAX) x " + (100 - R.fee) + "%", "((Fare x " + (100 - R.cut) + "% + gratuity + LAX) x " + (100 - R.fee) + "% if over $" + R.feeOver + ")");
+    row("You take home", "(Rate x hours + LAX) x " + (100 - R.fee) + "%", "Fare x " + (100 - R.cut) + "% + gratuity + LAX. SUV: then x " + (100 - R.fee) + "%");
     d.append(t);
-    var ex = el("p", "hint", "Example: a $177.60 fare from a downtown hotel. $177.60 x 65% = $115.44, plus 20% gratuity $35.52 = $150.96. That is over $" + R.feeOver + ", so 15% ($22.64) comes off, and you take home $128.32. A $109 fare with no airport stays under $100 and no fee is taken."); d.append(ex);
+    var ex = el("p", "hint", "Example: a $177.60 fare from a downtown hotel. $177.60 x 65% = $115.44, plus 20% gratuity $35.52 = $150.96. On an SUV, 15% ($22.64) comes off and you take home $128.32. On a Sedan transfer there is no fee, so you take home $150.96."); d.append(ex);
     var g = el("div", "row"); g.style.cssText = "display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:8px";
-    [["cut", "EmpireCls cut (%)"], ["grat", "Gratuity (%)"], ["lax", "LAX pick-up ($)"], ["fee", "Dispatcher fee (%)"], ["feeOver", "Fee applies over ($)"], ["rate", "Hourly rate ($/h)"], ["extraH", "Extra hours billed"], ["step", "Round down to (h)"]].forEach(function (f) {
+    [["cut", "EmpireCls cut (%)"], ["grat", "Gratuity (%)"], ["lax", "LAX pick-up ($)"], ["fee", "Dispatcher fee (%)"], ["rate", "Hourly rate ($/h)"], ["extraH", "Extra hours billed"], ["step", "Round down to (h)"]].forEach(function (f) {
       var lab = el("label", "f"), inp = el("input"); lab.append(f[1]); inp.type = "number"; inp.step = "any"; inp.min = "0"; inp.value = R[f[0]];
       inp.addEventListener("change", function () { var s = lsGet("cjl.ecrules", {}), v = parseFloat(inp.value); if (isFinite(v) && v >= 0) s[f[0]] = v; else delete s[f[0]]; lsSet("cjl.ecrules", s); payCache = null; renderPay(); });
       lab.append(inp); g.append(lab);
