@@ -453,7 +453,8 @@ select { background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w
       <datalist id="dl-why"><option value="Flight delayed"><option value="Passenger late"><option value="Baggage / customs"><option value="Traffic"><option value="Extra stop"><option value="Wrong pick-up info"></datalist>
       <p class="hint" id="milesEstNote" hidden style="margin:-6px 0 0">This distance is an estimate. Check it in Maps, or edit the number to replace it.</p>
       <div id="payWrap" style="display:grid;gap:14px">
-      <label class="f" for="f-ecbase" id="baseWrap">EmpireCls fare from the statement (Comm. Base, $), transfers only<input type="number" id="f-ecbase" inputmode="decimal" step="0.01" min="0" placeholder="Optional. Fills in the exact pay by their rules"></label>
+      <label class="f" for="f-ecbase" id="baseWrap">EmpireCls fare from the statement (Comm. Base, $). For transfers, or a standby EmpireCls paid like a transfer<input type="number" id="f-ecbase" inputmode="decimal" step="0.01" min="0" placeholder="Optional. Fills in the exact pay by their rules"></label>
+      <label class="f" for="f-xpark" id="xparkWrap">Extra parking or waiting reimbursed ($)<input type="number" id="f-xpark" inputmode="decimal" step="0.01" min="0" placeholder="Optional, added on top of the $14"></label>
       <label class="f" for="f-price"><span id="priceLabTxt">Agreed or offered price ($)</span><input type="number" id="f-price" inputmode="decimal" step="0.01" min="0" placeholder="Leave blank if none"></label>
       <p class="hint" id="priceHint" hidden style="margin:-6px 0 0">The company sends the rate on the statement, usually about 30 days later. Leave this blank until then, then edit the job and enter the amount.</p>
       <div class="seg" role="radiogroup" aria-label="Payment status">
@@ -788,7 +789,7 @@ select { background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w
         <button class="btn ghost" type="button" id="bk-csv">Spreadsheet only (CSV, no screenshots)</button>
       </div>
       <p class="hint" id="bk-msg" style="margin-top:10px"></p>
-      <p class="hint" style="margin-top:6px">App version F24. Updates keep your jobs and rates.</p>
+      <p class="hint" style="margin-top:6px">App version F25. Updates keep your jobs and rates.</p>
       <hr style="border:0;border-top:1px dashed var(--line);margin:18px 0">
       <p class="hint" style="margin-bottom:10px">Restore: pick a backup file you downloaded earlier (ZIP or CSV). Jobs already in the app are skipped, so nothing doubles up. A ZIP also brings back the proof screenshots.</p>
       <input type="file" id="bk-file" accept=".zip,.csv,application/zip,text/csv" hidden>
@@ -1168,7 +1169,6 @@ select { background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w
     updateMilesTip();
     $("#stopsWrap").hidden = false;
     $("#assignedWrap").hidden = !hourly;
-    $("#baseWrap").hidden = hourly;
     $("#milesWrap").hidden = hourly;
     applyStatus();
     renderFormNav();
@@ -1348,7 +1348,7 @@ select { background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w
     $("#proofMsg").textContent = "Screenshots are kept on this phone as evidence and go into the backup file.";
     $("#f-date").value = todayStr();
     document.querySelector('input[name="jtype"][value="Hourly"]').checked = true;
-    $("#stops").innerHTML = ""; $("#assigned").innerHTML = ""; $("#f-dedic").checked = false; $("#f-ecbase").value = "";
+    $("#stops").innerHTML = ""; $("#assigned").innerHTML = ""; $("#f-dedic").checked = false; $("#f-ecbase").value = ""; $("#f-xpark").value = "";
     $("#formTitle").textContent = "New job";
     $("#saveBtn").textContent = "Save job";
     $("#delBtn").hidden = true;
@@ -1373,7 +1373,7 @@ select { background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w
     state.milesEst = j.milesEst && j.miles != null ? $("#f-miles").value.trim() : "";
     (j.stops || []).forEach(function (s) { addStopRow(s); });
     (j.assigned || []).forEach(function (s, i) { addAssignedRow(s, (j.assignedStart || [])[i], (j.assignedLax || [])[i]); });
-    $("#f-dedic").checked = !!j.dedicated; $("#f-ecbase").value = j.ecBase == null ? "" : j.ecBase;
+    $("#f-dedic").checked = !!j.dedicated; $("#f-ecbase").value = j.ecBase == null ? "" : j.ecBase; $("#f-xpark").value = j.xPark > 0 ? j.xPark : "";
     document.querySelector('input[name="pay"][value="' + (j.paid ? "paid" : "pending") + '"]').checked = true;
     $("#f-recv").value = j.received == null ? "" : j.received; $("#f-paiddate").value = j.paidDate || "";
     document.querySelector('input[name="jstatus"][value="' + (j.status || "done") + '"]').checked = true;
@@ -1427,7 +1427,8 @@ select { background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w
       assignedStart: assignedStart,
       assignedLax: assignedLax,
       dedicated: type === "Hourly" && $("#f-dedic").checked,
-      ecBase: type === "Transfer" && $("#f-ecbase").value.trim() !== "" && !isNaN(Number($("#f-ecbase").value)) ? Number($("#f-ecbase").value) : null,
+      ecBase: $("#f-ecbase").value.trim() !== "" && !isNaN(Number($("#f-ecbase").value)) ? Number($("#f-ecbase").value) : null,
+      xPark: $("#f-xpark").value.trim() !== "" && Number($("#f-xpark").value) > 0 ? Number($("#f-xpark").value) : null,
       miles: type === "Transfer" && milesRaw !== "" && !isNaN(Number(milesRaw)) ? Number(milesRaw) : null,
       milesEst: type === "Transfer" && milesRaw !== "" && milesIsEst(),
       pob: type === "Transfer" && !isC ? $("#f-pob").value : "",
@@ -2692,7 +2693,8 @@ select { background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w
   // Returns {v, lo, hi, how, lines:[[label, amount]...]} or null when the rules cannot be applied yet.
   function ecRuleEstimate(j) {
     var R = ecRules(), lines = [], gross, toll = 0, grat = 0, how, lo, hi, feeAlways = false, vague = false, billed, noExtra;
-    if (j.type === "Hourly") {
+    var rateMode = j.type === "Hourly" && !(j.ecBase > 0);
+    if (rateMode) {
       var h = hoursBetween(j.start, j.end); if (!(h > 0)) return null;
       billed = Math.floor((h + R.extraH) / R.step + 1e-9) * R.step; noExtra = Math.floor(h / R.step + 1e-9) * R.step;
       gross = billed * R.rate;
@@ -2700,19 +2702,21 @@ select { background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w
       lines.push([ecMoney(billed) + " billed h x $" + R.rate + " (your " + ecMoney(h) + " h + " + R.extraH + " h, to the nearest " + R.step + " below)", gross]);
       if (toll) lines.push([nl + " LAX pick-up" + (nl === 1 ? "" : "s") + " x $" + R.lax, toll]);
       how = "EmpireCls hourly rules" + (nl ? "" : ", no LAX pick-ups ticked") + (j.dedicated ? ", tip not included (yours in full)" : ", tip not included");
-    } else if (j.type === "Transfer") {
+    } else if (j.type === "Transfer" || j.type === "Hourly") {
       var f = ecFare(j); if (!f) return null;
-      vague = !!f.vague; gross = f.v * (1 - R.cut / 100); grat = f.v * R.grat / 100; toll = ecIsLax(j) ? R.lax : 0;
+      var isH = j.type === "Hourly"; feeAlways = isH;
+      vague = !!f.vague; gross = f.v * (1 - R.cut / 100); grat = f.v * R.grat / 100; toll = isH ? (j.assignedLax || []).filter(Boolean).length * R.lax : ecIsLax(j) ? R.lax : 0;
       lines.push(["Fare " + ecMoney(f.v) + " minus " + R.cut + "% EmpireCls cut", gross]); lines.push(["Gratuity " + R.grat + "% of the fare", grat]);
       if (toll) lines.push(["LAX pick-up", toll]);
-      how = "EmpireCls transfer rules (" + f.src + ")";
+      how = (isH ? "EmpireCls standby paid like a transfer (" : "EmpireCls transfer rules (") + f.src + ")";
     } else return null;
+    if (j.xPark > 0) { toll += j.xPark; lines.push(["Extra parking or waiting", j.xPark]); }
     var unk = j.type === "Transfer" && !j.vehicle, sedanT = j.type === "Transfer" && j.vehicle === "Sedan";
     var due = gross + grat + toll, fee = (feeAlways || (!sedanT && !unk)) ? due * R.fee / 100 : unk ? due * R.fee / 200 : 0, v = due - fee;
     if (sedanT) lines.push(["No dispatcher fee on Sedan transfers", 0]); else if (unk) lines.push(["Dispatcher fee " + R.fee + "% applies if SUV, half shown (choose the vehicle)", -fee]); else if (fee) lines.push(["Dispatcher fee " + R.fee + "%", -fee]);
     lines.push(["Estimated pay", v]);
     lo = v; hi = v;
-    if (j.type === "Transfer") {
+    if (!rateMode) {
       if (unk) { lo = due * (1 - R.fee / 100); hi = due; how += ", vehicle not chosen so the fee is uncertain"; }
       else how += sedanT ? ", Sedan: no fee" : ", SUV: fee applies";
       if (vague) { lo *= 0.88; hi *= 1.12; }
