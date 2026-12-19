@@ -789,7 +789,7 @@ select { background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w
         <button class="btn ghost" type="button" id="bk-csv">Spreadsheet only (CSV, no screenshots)</button>
       </div>
       <p class="hint" id="bk-msg" style="margin-top:10px"></p>
-      <p class="hint" style="margin-top:6px">App version F25. Updates keep your jobs and rates.</p>
+      <p class="hint" style="margin-top:6px">App version F26. Updates keep your jobs and rates.</p>
       <hr style="border:0;border-top:1px dashed var(--line);margin:18px 0">
       <p class="hint" style="margin-bottom:10px">Restore: pick a backup file you downloaded earlier (ZIP or CSV). Jobs already in the app are skipped, so nothing doubles up. A ZIP also brings back the proof screenshots.</p>
       <input type="file" id="bk-file" accept=".zip,.csv,application/zip,text/csv" hidden>
@@ -1452,8 +1452,8 @@ select { background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w
     };
     var old = state.editing ? state.jobs[state.editing] : null;
     job.tip = old && job.paid && old.tip != null && job.received != null && old.tip <= job.received ? old.tip : null;
-    job.expected = old && old.expected != null ? old.expected : null;
-    if (old && job.expected == null && !old.paid && old.price == null && (job.paid || job.price != null) && isEmpire(job)) { var ex = expectedPay(job); if (ex.v != null) job.expected = ex.v; }
+    job.expected = old && old.expected != null ? old.expected : null; job.expLo = old && old.expLo != null ? old.expLo : null; job.expHi = old && old.expHi != null ? old.expHi : null;
+    if (old && job.expected == null && !old.paid && old.price == null && (job.paid || job.price != null) && isEmpire(job)) { var ex = expectedPay(job, true); if (ex.v != null) { job.expected = ex.v; job.expLo = ex.lo; job.expHi = ex.hi; } }
     var wasEdit = !!state.editing;
     persist(job);
     resetForm();
@@ -2678,53 +2678,102 @@ select { background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w
   function ecRules() { var s = lsGet("cjl.ecrules", {}), o = {}; Object.keys(EC_DEF).forEach(function (k) { o[k] = typeof s[k] === "number" && isFinite(s[k]) ? s[k] : EC_DEF[k]; }); return o; }
   function ecIsLax(j) { return /\blax\b|los angeles international/i.test(j.pickup || ""); }
   function ecMoney(n) { return Math.round(n * 100) / 100; }
-  // What EmpireCls shows as the fare (Comm. Base) for this transfer: the one typed from the statement, else learned from other jobs that have one.
-  function ecFare(j) {
-    if (j.ecBase > 0) return { v: j.ecBase, src: "statement fare" };
-    if (!(j.miles > 0)) return null;
-    var pts = [];
-    Object.keys(state.jobs).forEach(function (id) { var d = state.jobs[id]; if (d.id !== j.id && isEmpire(d) && d.type === "Transfer" && d.ecBase > 0 && d.miles > 0) pts.push([d.miles, d.ecBase]); });
-    if (!pts.length) return null;
-    var n = pts.length, mx = pts.reduce(function (t, p) { return t + p[0]; }, 0) / n, my = pts.reduce(function (t, p) { return t + p[1]; }, 0) / n;
-    var sxx = pts.reduce(function (t, p) { return t + (p[0] - mx) * (p[0] - mx); }, 0), b = sxx > 25 ? pts.reduce(function (t, p) { return t + (p[0] - mx) * (p[1] - my); }, 0) / sxx : 0, a = my - b * mx;
-    var v = n >= 3 && b > 0 && a >= 0 ? a + b * j.miles : (my / mx) * j.miles;
-    return { v: v, src: "fare learned from " + n + (n === 1 ? " statement job" : " statement jobs"), vague: true };
+  // ---------- fare rate card: EmpireCls fares are zone-like, not per mile, so the app learns them by area and vehicle ----------
+  function ecAirport(s) { return /\b(lax|bur|vny|lgb|sna|ont)\b|international|airport|signature (flight|aviation)|landmark|valjean/i.test(s || ""); }
+  function ecAirCode(s) { return /\blax\b|los angeles int/i.test(s) ? "LAX" : /burbank|\bbur\b/i.test(s) ? "BUR" : /van nuys|\bvny\b|valjean/i.test(s) ? "VNY" : "AIR"; }
+  function ecArea(s) {
+    var z = (s || "").match(/\b(9\d{4})\b/); if (z) return { k: z[1], k3: z[1].slice(0, 3) };
+    var parts = (s || "").split(",").map(function (p) { return p.trim(); }).filter(function (p) { return p && !/^[A-Za-z]{2}(\s+\d{5})?$/.test(p); });
+    return parts.length ? { k: parts[parts.length - 1].toLowerCase(), k3: null } : null;
   }
-  // Returns {v, lo, hi, how, lines:[[label, amount]...]} or null when the rules cannot be applied yet.
-  function ecRuleEstimate(j) {
-    var R = ecRules(), lines = [], gross, toll = 0, grat = 0, how, lo, hi, feeAlways = false, vague = false, billed, noExtra;
-    var rateMode = j.type === "Hourly" && !(j.ecBase > 0);
+  // The route of a transfer as a pair of keys: the airport plus the area at the other end (exact area, and the wider 3-digit zone).
+  function ecRoute(j) {
+    var pa = ecAirport(j.pickup), da = ecAirport(j.dropoff);
+    if (pa && !da) { var a = ecArea(j.dropoff); return a ? { k: ecAirCode(j.pickup) + "|" + a.k, k3: a.k3 ? ecAirCode(j.pickup) + "|" + a.k3 : null, name: a.k } : null; }
+    if (da && !pa) { var b = ecArea(j.pickup); return b ? { k: ecAirCode(j.dropoff) + "|" + b.k, k3: b.k3 ? ecAirCode(j.dropoff) + "|" + b.k3 : null, name: b.k } : null; }
+    if (!pa && !da) { var p = ecArea(j.pickup), d = ecArea(j.dropoff); if (!p || !d) return null; var ks = [p.k, d.k].sort().join(">"); return { k: ks, k3: null, name: ks }; }
+    return null;
+  }
+  // The EmpireCls fare (Comm. Base) of a transfer that is known: typed from the statement, else worked back from what was paid.
+  function ecFareOf(d) {
+    if (d.ecBase > 0) return d.ecBase;
+    if (d.type !== "Transfer" || isCxl(d) || !d.paid || !(recvOf(d) > 0) || !d.vehicle) return null;
+    var R = ecRules(), due = d.vehicle === "SUV" ? recvOf(d) / (1 - R.fee / 100) : recvOf(d), F = (due - (ecIsLax(d) ? R.lax : 0) - (d.xPark > 0 ? d.xPark : 0)) / ((100 - R.cut + R.grat) / 100);
+    return F > 0 ? F : null;
+  }
+  function ecQuant(a, p) { var s = a.slice().sort(function (x, y) { return x - y; }), i = (s.length - 1) * p, f = Math.floor(i), c = Math.ceil(i); return s[f] + (s[c] - s[f]) * (i - f); }
+  // What EmpireCls shows as the fare for this transfer: the statement fare when typed (unless blind), else the median fare of past jobs on the same route.
+  function ecFare(j, blind) {
+    if (!blind && j.ecBase > 0) return { v: j.ecBase, lo: j.ecBase, hi: j.ecBase, n: 0, conf: "exact", src: "statement fare" };
+    var rt = ecRoute(j), pool = [];
+    Object.keys(state.jobs).forEach(function (id) {
+      var d = state.jobs[id]; if (d.id === j.id || !isEmpire(d) || d.type !== "Transfer" || isCxl(d)) return;
+      var F = ecFareOf(d); if (F == null) return; var r = ecRoute(d);
+      pool.push({ F: F, veh: d.vehicle || "", k: r ? r.k : null, k3: r ? r.k3 : null });
+    });
+    var sameV = function (d) { return !j.vehicle || d.veh === j.vehicle; };
+    var tries = [];
+    if (rt) { tries.push(["area", pool.filter(function (d) { return sameV(d) && d.k === rt.k; }), "same area (" + rt.name + ")"]); }
+    if (rt && rt.k3) tries.push(["zone", pool.filter(function (d) { return sameV(d) && d.k3 === rt.k3 && d.k !== rt.k; }), "nearby area, same zone"]);
+    if (rt && j.vehicle) tries.push(["othveh", pool.filter(function (d) { return d.veh !== j.vehicle && d.k === rt.k; }), "same area, other vehicle"]);
+    tries.push(["all", pool.filter(sameV), "all " + (j.vehicle || "") + " transfers"]);
+    for (var i = 0; i < tries.length; i++) {
+      var g = tries[i][1]; if (!g.length) continue;
+      var F2 = g.map(function (d) { return d.F; }), n = F2.length, med = ecQuant(F2, 0.5), lo, hi;
+      if (n === 1) { lo = med * 0.88; hi = med * 1.12; }
+      else if (n < 5) { lo = Math.min.apply(null, F2) * 0.95; hi = Math.max.apply(null, F2) * 1.05; }
+      else { lo = ecQuant(F2, 0.2); hi = ecQuant(F2, 0.8); }
+      var lv = tries[i][0];
+      if (lv === "area" || lv === "zone") {
+        // few jobs on this route: pull the median toward the typical fare for this vehicle so one odd job does not decide it
+        var allF = pool.filter(sameV).map(function (d) { return d.F; }), K = lv === "area" ? 2 : 3;
+        if (allF.length > n) { med = (n * med + K * ecQuant(allF, 0.5)) / (n + K); lo = Math.min(lo, med * 0.9); hi = Math.max(hi, med * 1.1); }
+      }
+      var conf = lv === "area" ? (n >= 3 ? "solid" : "thin") : lv === "zone" ? "area" : "rough";
+      if (lv === "othveh") { lo = med * 0.8; hi = med * 1.35; }
+      return { v: med, lo: lo, hi: hi, n: n, conf: conf, src: "median of " + n + " past " + (n === 1 ? "job" : "jobs") + ", " + tries[i][2] };
+    }
+    return null;
+  }
+  // The pay the rules give for a known fare, to compare with what was actually paid. Null when the vehicle is unknown.
+  function ecPayFromFare(j, F) {
+    var R = ecRules(), isH = j.type === "Hourly", due = F * (100 - R.cut + R.grat) / 100 + (isH ? (j.assignedLax || []).filter(Boolean).length * R.lax : ecIsLax(j) ? R.lax : 0) + (j.xPark > 0 ? j.xPark : 0);
+    if (isH || j.vehicle === "SUV") return due * (1 - R.fee / 100);
+    return j.vehicle === "Sedan" ? due : null;
+  }
+  // Returns {v, lo, hi, how, conf, lines:[[label, amount]...]} or null when the rules cannot be applied yet. blind = ignore this job's own statement fare and extras (to see what the app would have said beforehand).
+  function ecRuleEstimate(j, blind) {
+    var R = ecRules(), lines = [], toll = 0, how, lo, hi, feeAlways = false, billed, noExtra, f = null, v, conf = "hours";
+    var rateMode = j.type === "Hourly" && (blind || !(j.ecBase > 0)), xp = !blind && j.xPark > 0 ? j.xPark : 0;
+    var unk = j.type === "Transfer" && !j.vehicle, sedanT = j.type === "Transfer" && j.vehicle === "Sedan";
+    var feeFor = function (due, m) { var full = due * R.fee / 100; return (feeAlways || (!sedanT && !unk)) ? full : unk ? (m === "lo" ? full : m === "hi" ? 0 : full / 2) : 0; };
     if (rateMode) {
       var h = hoursBetween(j.start, j.end); if (!(h > 0)) return null;
       billed = Math.floor((h + R.extraH) / R.step + 1e-9) * R.step; noExtra = Math.floor(h / R.step + 1e-9) * R.step;
-      gross = billed * R.rate;
-      var nl = (j.assignedLax || []).filter(Boolean).length; toll = nl * R.lax; feeAlways = true;
+      var gross = billed * R.rate, nl = (j.assignedLax || []).filter(Boolean).length; toll = nl * R.lax; feeAlways = true;
       lines.push([ecMoney(billed) + " billed h x $" + R.rate + " (your " + ecMoney(h) + " h + " + R.extraH + " h, to the nearest " + R.step + " below)", gross]);
       if (toll) lines.push([nl + " LAX pick-up" + (nl === 1 ? "" : "s") + " x $" + R.lax, toll]);
       how = "EmpireCls hourly rules" + (nl ? "" : ", no LAX pick-ups ticked") + (j.dedicated ? ", tip not included (yours in full)" : ", tip not included");
+      var dueH = gross + toll + xp; if (xp) lines.push(["Extra parking or waiting", xp]);
+      v = dueH - feeFor(dueH, "mid"); lines.push(["Dispatcher fee " + R.fee + "%", -feeFor(dueH, "mid")]); lines.push(["Estimated pay", v]);
+      lo = (noExtra * R.rate + toll + xp) * (1 - R.fee / 100); hi = v;
     } else if (j.type === "Transfer" || j.type === "Hourly") {
-      var f = ecFare(j); if (!f) return null;
-      var isH = j.type === "Hourly"; feeAlways = isH;
-      vague = !!f.vague; gross = f.v * (1 - R.cut / 100); grat = f.v * R.grat / 100; toll = isH ? (j.assignedLax || []).filter(Boolean).length * R.lax : ecIsLax(j) ? R.lax : 0;
-      lines.push(["Fare " + ecMoney(f.v) + " minus " + R.cut + "% EmpireCls cut", gross]); lines.push(["Gratuity " + R.grat + "% of the fare", grat]);
-      if (toll) lines.push(["LAX pick-up", toll]);
-      how = (isH ? "EmpireCls standby paid like a transfer (" : "EmpireCls transfer rules (") + f.src + ")";
+      f = ecFare(j, blind); if (!f) return null;
+      var isH = j.type === "Hourly"; feeAlways = isH; conf = f.conf;
+      toll = isH ? (j.assignedLax || []).filter(Boolean).length * R.lax : ecIsLax(j) ? R.lax : 0;
+      var payFor = function (F, m) { var due = F * (100 - R.cut + R.grat) / 100 + toll + xp; return due - feeFor(due, m); };
+      v = payFor(f.v, "mid"); lo = payFor(f.lo, "lo"); hi = payFor(f.hi, "hi");
+      var duev = f.v * (100 - R.cut + R.grat) / 100 + toll + xp;
+      lines.push(["Fare " + ecMoney(f.v) + " minus " + R.cut + "% EmpireCls cut", f.v * (1 - R.cut / 100)]); lines.push(["Gratuity " + R.grat + "% of the fare", f.v * R.grat / 100]);
+      if (toll) lines.push(["LAX pick-up", toll]); if (xp) lines.push(["Extra parking or waiting", xp]);
+      if (sedanT) lines.push(["No dispatcher fee on Sedan transfers", 0]); else if (unk) lines.push(["Dispatcher fee " + R.fee + "% applies if SUV, half shown (choose the vehicle)", -feeFor(duev, "mid")]); else lines.push(["Dispatcher fee " + R.fee + "%", -feeFor(duev, "mid")]);
+      lines.push(["Estimated pay", v]);
+      how = (isH ? "EmpireCls standby paid like a transfer (" : "EmpireCls transfer rules (") + f.src + ")" + (unk ? ", vehicle not chosen so the fee is uncertain" : sedanT ? ", Sedan: no fee" : ", SUV: fee applies");
     } else return null;
-    if (j.xPark > 0) { toll += j.xPark; lines.push(["Extra parking or waiting", j.xPark]); }
-    var unk = j.type === "Transfer" && !j.vehicle, sedanT = j.type === "Transfer" && j.vehicle === "Sedan";
-    var due = gross + grat + toll, fee = (feeAlways || (!sedanT && !unk)) ? due * R.fee / 100 : unk ? due * R.fee / 200 : 0, v = due - fee;
-    if (sedanT) lines.push(["No dispatcher fee on Sedan transfers", 0]); else if (unk) lines.push(["Dispatcher fee " + R.fee + "% applies if SUV, half shown (choose the vehicle)", -fee]); else if (fee) lines.push(["Dispatcher fee " + R.fee + "%", -fee]);
-    lines.push(["Estimated pay", v]);
-    lo = v; hi = v;
-    if (!rateMode) {
-      if (unk) { lo = due * (1 - R.fee / 100); hi = due; how += ", vehicle not chosen so the fee is uncertain"; }
-      else how += sedanT ? ", Sedan: no fee" : ", SUV: fee applies";
-      if (vague) { lo *= 0.88; hi *= 1.12; }
-    } else { lo = noExtra * R.rate * (1 - R.fee / 100) + toll * (1 - R.fee / 100); hi = v; }
-    return { v: Math.round(v), lo: Math.round(Math.min(lo, v)), hi: Math.round(Math.max(hi, v)), n: 0, how: how, rule: true, lines: lines };
+    return { v: Math.round(v), vx: v, lo: Math.round(Math.min(lo, v)), hi: Math.round(Math.max(hi, v)), n: f ? f.n : 0, how: how, rule: true, conf: conf, lines: lines };
   }
-  function expectedPay(j) {
-    if (!isCxl(j)) { var re = ecRuleEstimate(j); if (re) return re; }
+  function expectedPay(j, blind) {
+    if (!isCxl(j)) { var re = ecRuleEstimate(j, blind); if (re) return re; }
     var data = payData().filter(function (d) { return d.id !== j.id; });
     var kind = isCxl(j) ? "cxl" : j.type, hrs = kind === "Hourly" ? hoursBetween(j.start, j.end) : null;
     if (kind === "Hourly" && !(hrs > 0)) return { why: "Add the end time to estimate" };
@@ -2774,20 +2823,139 @@ select { background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w
   function jobLabel(j) { return fmtDay(j.date) + (j.jobNum ? " · #" + j.jobNum : ""); }
   function jobSub(j) { return (isCxl(j) ? "Cancelled, billable" : j.type) + (j.vehicle ? " · " + j.vehicle : "") + (j.type === "Hourly" && !isCxl(j) && hoursBetween(j.start, j.end) != null ? " · " + hoursBetween(j.start, j.end) + " h" : "") + (j.type === "Transfer" && j.miles > 0 ? " · " + j.miles + " mi" : ""); }
   function performed(j) { return j.date <= todayStr() && !isOpen(j); }
+  // ---------- accuracy: how far the estimates were from what was actually paid ----------
+  function accSkip(j) {
+    if (!j.paid || !isEmpire(j) || isFree(j) || !(recvOf(j) > 0)) return "not paid";
+    if (isCxl(j)) return "cancellation";
+    if (j.type === "Hourly" && j.ecBase > 0) return "standby paid like a transfer";
+    if (j.type === "Transfer" && j.ecBase > 0) { var p = ecPayFromFare(j, j.ecBase); if (p != null && Math.abs(p - recvOf(j)) > 1.5) return "paid " + fmtMoney(recvOf(j)) + ", the rules give " + fmtMoney(p); }
+    return null;
+  }
+  // The estimate to score: the one saved before payment when there is one, else what the app would have said using every other job (a backtest).
+  function accEst(j) {
+    if (j.expLo != null && j.expHi != null && j.expected != null) return { e: j.expected, lo: j.expLo, hi: j.expHi, basis: "saved" };
+    var x = expectedPay(j, true); return x.v == null ? null : { e: x.v, lo: x.lo, hi: x.hi, basis: "backtest" };
+  }
+  function accRow(j) {
+    if (accSkip(j)) return null; var s = accEst(j); if (!s) return null;
+    var a = recvOf(j), dev = a - s.e;
+    return { j: j, a: a, e: s.e, lo: s.lo, hi: s.hi, dev: dev, acc: Math.max(0, 1 - Math.abs(dev) / a), inr: a >= s.lo - 0.5 && a <= s.hi + 0.5, basis: s.basis };
+  }
+  function accSum(rows) {
+    var n = rows.length, sa = 0, sd = 0, sad = 0, ma = 0, w5 = 0, inr = 0;
+    rows.forEach(function (r) { sa += r.a; sd += r.dev; sad += Math.abs(r.dev); ma += r.acc; if (Math.abs(r.dev) / r.a <= 0.05) w5++; if (r.inr) inr++; });
+    return { n: n, mean: n ? ma / n : null, w: sa ? 1 - sad / sa : null, bias: sd, biasPct: sa ? sd / sa : null, w5: w5, inr: inr, sa: sa };
+  }
+  function accCat(j) { return j.type === "Hourly" ? "Hourly" : "Transfer " + (j.vehicle || "(no vehicle)"); }
+  function pct1(x) { return x == null ? "n/a" : (Math.round(x * 1000) / 10) + "%"; }
+  function sgn(n) { return (n >= 0 ? "+" : "−") + fmtMoney(Math.abs(n)); }
+  function mkTable(heads, rows) {
+    var t = document.createElement("table"), r0 = document.createElement("tr");
+    heads.forEach(function (h) { var e = document.createElement("th"); e.textContent = h; r0.append(e); }); t.append(r0);
+    rows.forEach(function (r) { var tr = document.createElement("tr"); r.forEach(function (c) { var e = document.createElement("td"); e.textContent = c; tr.append(e); }); t.append(tr); });
+    return t;
+  }
+  // ---------- period estimate ----------
+  var payPer = { sel: "term", from: "", to: "" };
+  function dstr(d) { return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0"); }
+  function termRange(k) { var y = +k.slice(0, 4), m = +k.slice(5, 7), p = k.slice(0, 7); return k.slice(8) === "1" ? [p + "-01", p + "-15"] : [p + "-16", dstr(new Date(y, m, 0))]; }
+  function prevTermKey(k) { if (k.slice(8) === "2") return k.slice(0, 8) + "1"; var d = new Date(+k.slice(0, 4), +k.slice(5, 7) - 2, 1); return dstr(d).slice(0, 7) + "-2"; }
+  function perRange() {
+    var t = new Date(), s = payPer.sel, tk = termKey(todayStr());
+    if (s === "term") return termRange(tk);
+    if (s === "prev") return termRange(prevTermKey(tk));
+    if (s === "month") return [dstr(new Date(t.getFullYear(), t.getMonth(), 1)), dstr(new Date(t.getFullYear(), t.getMonth() + 1, 0))];
+    if (s === "lmonth") return [dstr(new Date(t.getFullYear(), t.getMonth() - 1, 1)), dstr(new Date(t.getFullYear(), t.getMonth(), 0))];
+    if (s === "next7") return [todayStr(), dstr(new Date(t.getFullYear(), t.getMonth(), t.getDate() + 7))];
+    return [payPer.from || todayStr(), payPer.to || todayStr()];
+  }
+  function perCalc(from, to) {
+    var jobs = empireJobs().filter(function (j) { return j.date >= from && j.date <= to; });
+    var o = { n: jobs.length, recv: 0, nRecv: 0, ent: 0, nEnt: 0, med: 0, lo: 0, hi: 0, v2: 0, nEst: 0, nUnk: 0, notDone: 0, rough: 0, cats: {}, accRows: [] };
+    jobs.forEach(function (j) {
+      var c = accCat(j); o.cats[c] = o.cats[c] || { n: 0, v: 0 }; var ar = accRow(j); if (ar) o.accRows.push(ar);
+      if (j.paid) { o.recv += recvOf(j); o.nRecv++; o.cats[c].n++; o.cats[c].v += recvOf(j); return; }
+      if (j.price != null) { o.ent += j.price; o.nEnt++; o.cats[c].n++; o.cats[c].v += j.price; return; }
+      var e = expectedPay(j); if (e.v == null) { o.nUnk++; return; }
+      o.nEst++; o.med += e.v; o.lo += e.lo; o.hi += e.hi; var w = (e.hi - e.lo) / 2; o.v2 += w * w;
+      if (!performed(j)) o.notDone++; if (!e.rule || e.conf === "rough") o.rough++;
+      o.cats[c].n++; o.cats[c].v += e.v;
+    });
+    var sd = Math.sqrt(o.v2); o.likeLo = Math.max(o.lo, o.med - sd); o.likeHi = Math.min(o.hi, o.med + sd);
+    o.base = o.recv + o.ent; return o;
+  }
+  function renderPeriod(body) {
+    var d = el("details", "ecrules"), sm = el("summary", null, "Expected earnings for a period (median and range)"); sm.style.cssText = "cursor:pointer;font-weight:600;padding:8px 4px"; d.append(sm); d.open = true;
+    var rg = perRange(), g = el("div", "row"); g.style.cssText = "display:grid;grid-template-columns:1fr 1fr 1fr;gap:10px;margin:6px 0";
+    var sel = el("select"), opts = [["term", "This pay term"], ["prev", "Last pay term"], ["month", "This month"], ["lmonth", "Last month"], ["next7", "Next 7 days"], ["custom", "Custom dates"]];
+    opts.forEach(function (o) { var op = el("option", null, o[1]); op.value = o[0]; if (o[0] === payPer.sel) op.selected = true; sel.append(op); });
+    var l1 = el("label", "f", "Period"); l1.append(sel);
+    var l2 = el("label", "f", "From"), f = el("input"); f.type = "date"; f.value = rg[0]; l2.append(f);
+    var l3 = el("label", "f", "To"), t = el("input"); t.type = "date"; t.value = rg[1]; l3.append(t);
+    sel.addEventListener("change", function () { payPer.sel = sel.value; if (sel.value === "custom") { payPer.from = f.value; payPer.to = t.value; } renderPay(); });
+    [f, t].forEach(function (i) { i.addEventListener("change", function () { payPer.sel = "custom"; payPer.from = f.value; payPer.to = t.value; renderPay(); }); });
+    g.append(l1, l2, l3); d.append(g);
+    var o = perCalc(rg[0], rg[1]), tot = o.base + o.med;
+    var hero = el("div", "hero"); hero.style.marginTop = "6px";
+    hero.append(el("div", "hl", "Expected for " + fmtDay(rg[0]) + " to " + fmtDay(rg[1])), el("div", "hv", (o.nEst ? "≈ " : "") + fmtMoney(tot)),
+      el("div", "hs", o.nEst ? "Likely " + fmtMoney(o.base + o.likeLo) + " – " + fmtMoney(o.base + o.likeHi) + " · full range " + fmtMoney(o.base + o.lo) + " – " + fmtMoney(o.base + o.hi) : (o.n ? "Everything in this period is already paid or entered" : "No EmpireCls jobs in this period")));
+    d.append(hero);
+    var rows = [["Already received", fmtMoney(o.recv), o.nRecv + (o.nRecv === 1 ? " job" : " jobs")]];
+    if (o.nEnt) rows.push(["Entered, not yet paid", fmtMoney(o.ent), o.nEnt + (o.nEnt === 1 ? " job" : " jobs")]);
+    rows.push(["Still to collect (median)", o.nEst ? "≈ " + fmtMoney(o.med) : fmtMoney(0), o.nEst + (o.nEst === 1 ? " job" : " jobs") + (o.notDone ? ", " + o.notDone + " not done yet" : "")]);
+    Object.keys(o.cats).sort().forEach(function (c) { rows.push(["  " + c, fmtMoney(o.cats[c].v), o.cats[c].n + (o.cats[c].n === 1 ? " job" : " jobs")]); });
+    d.append(mkTable(["", "Amount", "Jobs"], rows));
+    var notes = [];
+    if (o.nUnk) notes.push(o.nUnk + (o.nUnk === 1 ? " job cannot" : " jobs cannot") + " be estimated yet and " + (o.nUnk === 1 ? "is" : "are") + " not counted.");
+    if (o.rough) notes.push(o.rough + (o.rough === 1 ? " estimate is" : " estimates are") + " rough (no past fare for that area yet).");
+    if (o.accRows.length) { var s = accSum(o.accRows); notes.push("For the " + s.n + " paid " + (s.n === 1 ? "job" : "jobs") + " in this period the estimates were " + pct1(s.mean) + " accurate on average (" + sgn(s.bias) + " overall)."); }
+    d.append(el("p", "hint", (notes.join(" ") || "The median is the middle estimate for each job added together. The likely range treats each job's error as independent; the full range is every job at its lowest or highest.")));
+    body.append(d);
+  }
+  function renderAccuracy(body) {
+    var d = el("details", "ecrules"), sm = el("summary", null, "How accurate are the estimates (target 95%)"); sm.style.cssText = "cursor:pointer;font-weight:600;padding:8px 4px"; d.append(sm);
+    var rows = [], skipped = [];
+    empireJobs().forEach(function (j) { if (!j.paid) return; var r = accRow(j); if (r) rows.push(r); else { var w = accSkip(j); if (w && w !== "not paid" && w !== "cancellation") skipped.push([jobLabel(j), w]); } });
+    if (!rows.length) { d.append(el("p", "hint", "Nothing to measure yet. Once jobs are paid, each estimate is compared with the amount you received.")); body.append(d); return; }
+    var s = accSum(rows), snaps = rows.filter(function (r) { return r.basis === "saved"; }).length;
+    var hero = el("div", "hero"); hero.style.marginTop = "6px";
+    hero.append(el("div", "hl", "Average accuracy per job"), el("div", "hv", pct1(s.mean)), el("div", "hs", s.mean >= 0.95 ? "At or above the 95% target" : "Target 95% · " + (Math.round((0.95 - s.mean) * 1000) / 10) + " points to go"));
+    d.append(hero);
+    d.append(mkTable(["Measure", "Result"], [
+      ["Jobs measured", s.n + " (" + snaps + " with the estimate saved before payment, " + (s.n - snaps) + " backtested)"],
+      ["Accuracy weighted by dollars", pct1(s.w)],
+      ["Within ±5% of what you were paid", s.w5 + " of " + s.n + " (" + pct1(s.w5 / s.n) + ")"],
+      ["Paid amount inside the estimate range", s.inr + " of " + s.n + " (" + pct1(s.inr / s.n) + ")"],
+      ["Overall bias", (s.bias >= 0 ? "Paid " + fmtMoney(s.bias) + " more than expected" : "Paid " + fmtMoney(-s.bias) + " less than expected") + " (" + (s.biasPct >= 0 ? "+" : "−") + pct1(Math.abs(s.biasPct)) + ")"]
+    ]));
+    var cats = {}; rows.forEach(function (r) { var c = accCat(r.j); (cats[c] = cats[c] || []).push(r); });
+    var cr = Object.keys(cats).sort().map(function (c) { var q = accSum(cats[c]); return [c, String(q.n), pct1(q.mean), (q.bias >= 0 ? "+" : "−") + fmtMoney(Math.abs(q.bias))]; });
+    var h2 = el("div", "cap", "By job type"); h2.style.marginTop = "12px"; d.append(h2, mkTable(["Type", "Jobs", "Accuracy", "Bias"], cr));
+    var terms = {}, order = []; rows.forEach(function (r) { var k = termKey(r.j.date); if (!terms[k]) { terms[k] = []; order.push(k); } terms[k].push(r); });
+    order.sort();
+    var h3 = el("div", "cap", "By pay term (is it improving?)"); h3.style.marginTop = "12px";
+    d.append(h3, mkTable(["Term", "Jobs", "Accuracy", "By $", "Bias"], order.map(function (k) { var q = accSum(terms[k]); return [termName(k), String(q.n), pct1(q.mean), pct1(q.w), (q.bias >= 0 ? "+" : "−") + fmtMoney(Math.abs(q.bias))]; })));
+    var worst = rows.slice().sort(function (a, b) { return Math.abs(b.dev) - Math.abs(a.dev); }).slice(0, 5);
+    var h4 = el("div", "cap", "Biggest misses"); h4.style.marginTop = "12px";
+    d.append(h4, mkTable(["Job", "Expected", "Paid", "Off by"], worst.map(function (r) { return [jobLabel(r.j) + " · " + accCat(r.j), fmtMoney(r.e), fmtMoney(r.a), sgn(r.dev) + " (" + (r.dev >= 0 ? "+" : "−") + Math.round(Math.abs(r.dev) / r.a * 100) + "%)"]; })));
+    if (skipped.length) d.append(el("p", "hint", "Not scored: " + skipped.map(function (x) { return x[0] + " (" + x[1] + ")"; }).join("; ") + "."));
+    d.append(el("p", "hint", "Accuracy is 100% minus the miss as a share of what you were paid. Jobs paid from now on are scored against the estimate saved before payment; earlier jobs are scored by re-estimating them from all the other jobs, which is how the app would have estimated them."));
+    body.append(d);
+  }
   function payRow(j) {
-    var value, small = "", sub = jobSub(j);
-    if (j.paid) { value = fmtMoney(recvOf(j)); small = j.expected != null ? "expected ≈ " + fmtMoney(j.expected) : "paid"; }
+    var value, small = "", sub = jobSub(j), ar = null;
+    if (j.paid) { value = fmtMoney(recvOf(j)); var ar = accRow(j); small = ar ? "est ≈ " + fmtMoney(ar.e) + " · " + sgn(ar.dev) + " (" + (ar.dev >= 0 ? "+" : "−") + Math.round(Math.abs(ar.dev) / ar.a * 100) + "%)" : (j.expected != null ? "expected ≈ " + fmtMoney(j.expected) : "paid"); }
     else if (j.price != null) { value = fmtMoney(j.price); small = "entered, not paid"; }
     else {
       var e = expectedPay(j);
       if (e.v == null) { value = "—"; sub += " · " + e.why; }
       else {
         value = "≈ " + fmtMoney(e.v); small = e.hi - e.lo >= 2 ? fmtMoney(e.lo) + " – " + fmtMoney(e.hi) : "";
-        sub += (e.rule ? " · " + e.how : " · from " + e.n + (e.n === 1 ? " job" : " jobs") + (e.how ? ", " + e.how : "")) + (performed(j) ? "" : " · not done yet");
+        sub += (e.rule ? " · " + (e.conf && e.conf !== "exact" && e.conf !== "hours" ? e.conf + " estimate, " : "") + e.how : " · from " + e.n + (e.n === 1 ? " job" : " jobs") + (e.how ? ", " + e.how : "")) + (performed(j) ? "" : " · not done yet");
       }
     }
     var r = grow(jobLabel(j), sub, value, small, function () { openJob(j.id); });
-    var s = r.querySelector(".gv small"); if (s) s.style.color = "var(--muted)";
+    var s = r.querySelector(".gv small"); if (s) s.style.color = j.paid && ar ? (Math.abs(ar.dev) / ar.a <= 0.05 ? "var(--ok)" : ar.dev > 0 ? "var(--ok)" : "#C62828") : "var(--muted)";
     return r;
   }
   function renderEcChart(body) {
@@ -2816,7 +2984,7 @@ select { background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w
   function renderPay() {
     var body = $("#payBody"), jobs = empireJobs(); body.innerHTML = "";
     if (payTermOpen) { renderPayForm(body, jobs.filter(function (j) { return termKey(j.date) === payTermOpen; })); return; }
-    renderEcChart(body);
+    renderPeriod(body); renderAccuracy(body); renderEcChart(body);
     var waiting = 0, nW = 0, unknown = 0, expE = 0, expR = 0, nX = 0;
     jobs.forEach(function (j) {
       if (j.paid) { if (j.expected != null) { nX++; expE += j.expected; expR += recvOf(j); } return; }
@@ -2888,10 +3056,10 @@ select { background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w
       var prev = changes.map(function (c) { return Object.assign({}, c.j); });
       // work out what was expected before any of these amounts are learned from
       var next = changes.map(function (c) {
-        var j = c.j, expected = j.expected != null ? j.expected : null;
-        if (!j.paid && j.price == null) { var e = expectedPay(j); if (e.v != null) expected = e.v; }
+        var j = c.j, expected = j.expected != null ? j.expected : null, eLo = j.expLo != null ? j.expLo : null, eHi = j.expHi != null ? j.expHi : null;
+        if (!j.paid && j.price == null) { var e = expectedPay(j, true); if (e.v != null) { expected = e.v; eLo = e.lo; eHi = e.hi; } }
         var price = j.price == null || (j.paid && j.price === j.received) ? c.total : j.price;
-        return Object.assign({}, j, { paid: true, received: c.total, tip: c.tip, price: price, expected: expected, paidDate: j.paid && j.paidDate ? j.paidDate : (when.value || todayStr()), updated: Date.now() });
+        return Object.assign({}, j, { paid: true, received: c.total, tip: c.tip, price: price, expected: expected, expLo: eLo, expHi: eHi, paidDate: j.paid && j.paidDate ? j.paidDate : (when.value || todayStr()), updated: Date.now() });
       });
       var put = function (list) {
         list.forEach(function (j) { state.jobs[j.id] = j; setPending(j.id, true); });
